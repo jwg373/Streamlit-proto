@@ -20,6 +20,7 @@ st.set_page_config(page_title="F1 Circuit Explorer", page_icon="🏁", layout="w
 
 DATA = Path(__file__).parent / "data"
 GRID_SLOTS = 20
+GRID_H = 360            # grid chart height (px); the sorted list beside it is sized to match
 METRICS = {"win": "Win %", "podium": "Podium %", "finish": "Avg finish"}
 SECTORS = {0: "Full lap", 1: "Sector 1", 2: "Sector 2", 3: "Sector 3"}
 
@@ -366,6 +367,19 @@ def place_shifts(places: dict[int, int]) -> dict[int, int]:
     return {gp: i + 1 - places[gp] for i, gp in enumerate(sorted(places))}
 
 
+def metric_norm(vals: pd.Series, metric: str):
+    """0-1 position on the heatmap ramp for a metric value (1 = best = darkest)."""
+    lo, hi = np.nanmin(vals), np.nanmax(vals)
+    if metric == "finish":
+        return lambda v: (hi - v) / (hi - lo) if hi > lo else 0.5   # lower finish = darker
+    return lambda v: v / hi if hi > 0 else 0
+
+
+def ramp_text(t: float) -> str:
+    """Readable text colour on the heatmap ramp at t."""
+    return "#ffffff" if t > 0.45 else "#0b0b0b"
+
+
 def grid_figure(stats: pd.DataFrame, metric: str, selected: int,
                 marks: dict[int, tuple[str, str]] | None = None) -> go.Figure:
     """`marks`: grid slot -> (driver code, colour) for the picked drivers' starting slots."""
@@ -373,11 +387,7 @@ def grid_figure(stats: pd.DataFrame, metric: str, selected: int,
     vals = stats[metric]
     places = metric_places(vals, metric)
     shifts = place_shifts(places)
-    lo, hi = np.nanmin(vals), np.nanmax(vals)
-    if metric == "finish":
-        norm = lambda v: (hi - v) / (hi - lo) if hi > lo else 0.5  # noqa: E731  lower finish = darker
-    else:
-        norm = lambda v: v / hi if hi > 0 else 0  # noqa: E731
+    norm = metric_norm(vals, metric)
 
     fig = go.Figure()
     cols = GRID_SLOTS // 2
@@ -421,8 +431,7 @@ def grid_figure(stats: pd.DataFrame, metric: str, selected: int,
             fig.add_annotation(x=xc, y=yc - slot_h / 2, text=f"<b>{code}</b>", showarrow=False,
                                xanchor="center", yanchor="middle", yshift=-9,
                                font=dict(size=9, color="#ffffff"))
-        dark = has and norm(v) > 0.45
-        txt_color = "#ffffff" if (dark or not has) else "#0b0b0b"
+        txt_color = ramp_text(norm(v)) if has else "#ffffff"
         xs.append(xc); ys.append(yc)
         texts.append(f"<b>P{gp}</b><br>{fmt_metric(metric, v)}")
         colors_txt.append(txt_color)
@@ -455,7 +464,7 @@ def grid_figure(stats: pd.DataFrame, metric: str, selected: int,
     fig.add_annotation(x=front_x - slot_w / 2, y=1 + slot_h / 2 + 0.11, text="POLE", showarrow=False,
                        font=dict(color=PAINT, size=10))
     fig.update_layout(
-        shapes=shapes, height=330, margin=dict(l=4, r=4, t=28, b=4), dragmode=False,
+        shapes=shapes, height=GRID_H, margin=dict(l=4, r=4, t=28, b=4), dragmode=False,
         paper_bgcolor="rgba(0,0,0,0)", plot_bgcolor="rgba(0,0,0,0)", clickmode="event+select",
         xaxis=dict(visible=False, range=[-cols - 0.3, front_x + 0.8], fixedrange=True),
         yaxis=dict(visible=False, range=[-0.68, 1.68], fixedrange=True),
@@ -465,15 +474,48 @@ def grid_figure(stats: pd.DataFrame, metric: str, selected: int,
     return fig
 
 
+def rank_list_html(stats: pd.DataFrame, metric: str, selected: int,
+                   marks: dict[int, tuple[str, str]]) -> str:
+    """The grid slots sorted best first on the metric (same order and ties rule as the +/− badges), each
+    a rounded pill in its heatmap colour; slots with no starts go last in grey. Sized to sit beside the
+    grid chart: a header in the chart's 28 px top margin, then 20 equal rows over the asphalt."""
+    vals = stats[metric]
+    norm = metric_norm(vals, metric)
+    places = metric_places(vals, metric)
+    order = sorted(places, key=places.get) + [gp for gp in range(1, GRID_SLOTS + 1) if gp not in places]
+    row = (GRID_H - 28 - 8) // GRID_SLOTS        # px per row: the asphalt spans the plot area
+    rows = []
+    for i, gp in enumerate(order, 1):
+        v = vals.get(gp)
+        has = gp in places
+        fill = seq_color(norm(v)) if has else "#5a5a57"
+        text = ramp_text(norm(v)) if has else "#ffffff"
+        ring = (f"box-shadow:0 0 0 2px {F1_RED};" if gp == selected
+                else f"box-shadow:0 0 0 2px {marks[gp][1]};" if gp in marks else "")
+        rows.append(
+            f"<div style='display:flex;align-items:center;gap:4px;height:{row}px'>"
+            f"<span style='width:16px;text-align:right;font-size:10px;color:{MUTED}'>{i if has else ''}</span>"
+            f"<span style='flex:1;display:flex;justify-content:space-between;align-items:center;"
+            f"height:{row - 3}px;padding:0 8px;border-radius:{row}px;background:{fill};color:{text};"
+            f"font-size:11px;line-height:{row - 3}px;"
+            f"{ring}'><b>P{gp}</b><span>{fmt_metric(metric, v)}</span></span></div>")
+    return (f"<div><div style='font-size:10.5px;color:{MUTED};height:32px;line-height:12px;"
+            f"padding-top:6px'>Sorted by {METRICS[metric]}</div>" + "".join(rows) + "</div>")
+
+
 g_left, g_right = st.columns([1.75, 1])
 with g_left:
     st.markdown(f"**{METRICS[metric]} by starting slot · {track}**  "
                 f"<span style='color:{MUTED}'>{seasons_grid.min()}–{seasons_grid.max()}, "
                 f"{seasons_grid.nunique()} races · darker = better</span>", unsafe_allow_html=True)
     marks = {int(r.grid): (d, drv_color[d]) for d, r in drv_starts.items() if 1 <= r.grid <= GRID_SLOTS}
-    st.plotly_chart(grid_figure(stats, metric, st.session_state.grid, marks), key=f"gridmap_{nonce}",
-                    on_select=on_grid_click, selection_mode="points", use_container_width=True,
-                    config={"displayModeBar": False})
+    gc, rc = st.columns([4.6, 1], gap="small")
+    with gc:
+        st.plotly_chart(grid_figure(stats, metric, st.session_state.grid, marks), key=f"gridmap_{nonce}",
+                        on_select=on_grid_click, selection_mode="points", use_container_width=True,
+                        config={"displayModeBar": False})
+    with rc:   # the slots sorted best first, as pills in their heatmap colour
+        st.markdown(rank_list_html(stats, metric, st.session_state.grid, marks), unsafe_allow_html=True)
     if drvs:
         def start_note(d: str) -> str:
             dot = f"<span style='color:{drv_color[d]}'>●</span> <b>{names[d]}</b>"
