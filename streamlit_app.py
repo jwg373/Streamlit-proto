@@ -44,20 +44,29 @@ HELP = {
             "have done at this track (win %, podium % or average finish; pick one under the map). "
             "Darker = better. The small +/− in each slot's corner is how many places the slot moves "
             "when the grid is sorted by that metric (ties keep grid order; blank = no change). "
-            "Click a slot to see its details.",
+            "Drivers picked in the top bar get an outline and name tag on the slot they started from "
+            "in the selected season. Click a slot to see its details.",
     "segment": "The track is split into its three official timing sectors. Click a sector on the "
-               "map (or use the buttons) to update the time distribution.",
+               "map, or use the segment and tyre selector, to update the charts below.",
     "dist": "Bars and the blue curve show every clean race lap for the selected season. "
-            f"Pick up to {MAX_DRIVERS} drivers to overlay their own curves, each in its own colour; "
-            "left of the field = faster. Remove a driver with the × on their name. The tyre buttons keep "
-            "only laps on that compound (for the field and the drivers). Harder tyres are often run later in "
-            "the race on less fuel, so they can look quicker than softer ones.",
+            f"Pick up to {MAX_DRIVERS} drivers in the top bar to overlay their own curves, each in its own "
+            "colour; left of the field = faster. The tyre filter keeps only laps on that compound (for the "
+            "field and the drivers). Harder tyres are often run later in the race on less fuel, so they can "
+            "look quicker than softer ones.",
 }
+
+# the sticky top bar needs a solid background in the active theme
+PAGE_BG = "#0e1117" if st.context.theme.type == "dark" else "#ffffff"
 
 st.markdown(
     f"""
     <style>
       .block-container {{ padding-top: 2.2rem; max-width: 1250px; }}
+      /* top bar (track / season / drivers) stays in view while the page scrolls */
+      div[data-testid="stLayoutWrapper"]:has(> .st-key-navbar), .st-key-navbar {{
+        position: sticky; top: 3.75rem; z-index: 990; }}
+      .st-key-navbar {{ background: {PAGE_BG}; padding: 0.35rem 0 0.6rem;
+        border-bottom: 3px solid {F1_RED}; }}
       h1.title {{ font-size: 1.9rem; margin: 0; }}
       .rule {{ border-top: 3px solid {F1_RED}; margin: 0.2rem 0 0.6rem; }}
       .badge {{ background:{F1_RED}; color:#fff; border-radius:4px; padding:0 7px; margin-right:6px; font-size:0.85em; }}
@@ -169,12 +178,6 @@ for k, v in DEFAULTS.items():
 st.session_state.setdefault("nonce", 0)          # bump to clear chart click selections
 
 
-def reset(*keys: str) -> None:
-    for k in keys or DEFAULTS:
-        st.session_state[k] = list(DEFAULTS[k]) if isinstance(DEFAULTS[k], list) else DEFAULTS[k]
-    st.session_state.nonce += 1
-
-
 def _clicked(chart_key: str):
     """customdata[0] of the clicked point in a plotly chart selection, or None."""
     sel = st.session_state.get(chart_key)
@@ -278,38 +281,74 @@ def primer() -> None:
 
 
 # --------------------------------------------------------------------------- header
-h1, h2, h3, h4 = st.columns([0.9, 2.2, 3.4, 1.0], vertical_alignment="center")
+h1, h2 = st.columns([5, 1], vertical_alignment="center")
 with h1:
-    st.button("Reset ↺", on_click=reset, use_container_width=True, help="Reset every view")
+    st.markdown("<h1 class='title'>F1 Circuit Explorer</h1>"
+                "<div style='color:#898781'>Grid position &amp; sector times · data via FastF1</div>",
+                unsafe_allow_html=True)
 with h2:
-    st.selectbox("Select track", TRACKS, key="track", format_func=lambda t: TRACK_LABEL[t],
-                 on_change=on_track_change)
-with h3:
-    st.markdown("<h1 class='title' style='text-align:right'>F1 Circuit Explorer</h1>"
-                "<div style='text-align:right;color:#898781'>Grid position &amp; sector times · "
-                "data via FastF1</div>", unsafe_allow_html=True)
-with h4:
     if st.button("F1 Primer", type="primary", use_container_width=True):
         primer()
-st.markdown("<div class='rule'></div>", unsafe_allow_html=True)
 
+# --------------------------------------------------------------------------- top bar (sticky)
+# Everything the bar's widgets depend on is worked out before they render (widget state may only be
+# set before its widget is drawn in a run).
 track = st.session_state.track
 nonce = st.session_state.nonce
+# seasons with lap timing for this circuit (FastF1 timing starts in 2018)
+lap_seasons = sorted(LAPS.loc[LAPS.track == track, "season"].unique().tolist(), reverse=True) or [None]
+if st.session_state.season not in lap_seasons:
+    st.session_state.season = int(lap_seasons[0])
+season = st.session_state.season
+
+driver_opts = RACE_DRIVERS[(RACE_DRIVERS.track == track) & (RACE_DRIVERS.season == season)].sort_values(
+    ["team", "driver_name"])
+labels = {r.driver: f"{r.driver_name} ({r.team})" for r in driver_opts.itertuples()}
+names = {r.driver: r.driver_name for r in driver_opts.itertuples()}
+# keep only drivers who raced in this season
+st.session_state.drivers = [d for d in st.session_state.drivers if d in labels][:MAX_DRIVERS]
+drvs = st.session_state.drivers
+# each driver keeps their colour while selected, so removing one doesn't recolour the others
+kept = {d: c for d, c in st.session_state.get("drv_colors", {}).items() if d in drvs}
+free = [c for c in DRIVER_COLORS if c not in kept.values()]
+drv_color = {d: kept[d] if d in kept else free.pop(0) for d in drvs}
+st.session_state.drv_colors = drv_color
+
+with st.container(key="navbar"):
+    n1, n2, n3 = st.columns([2.2, 0.8, 3.2], vertical_alignment="bottom")
+    with n1:
+        st.selectbox("Track", TRACKS, key="track", format_func=lambda t: TRACK_LABEL[t],
+                     on_change=on_track_change)
+    with n2:
+        st.selectbox("Season", lap_seasons, key="season")
+    with n3:
+        st.multiselect(f"Compare drivers (up to {MAX_DRIVERS})", list(labels), key="drivers",
+                       format_func=labels.get, max_selections=MAX_DRIVERS, select_all=False,
+                       placeholder="Driver Name (Team)", wrap=True)
+# colour each picked driver's chip to match their curve (chip i is the i-th driver in the list)
+st.markdown("<style>" + "".join(
+    f".st-key-drivers [data-tag-index='{i}'] {{ background-color: {drv_color[d]} !important; "
+    "color: #fff !important; }" for i, d in enumerate(drvs))
+    + ".st-key-drivers [data-tag-index] * { color: #fff !important; fill: #fff !important; }</style>",
+    unsafe_allow_html=True)
 
 # --------------------------------------------------------------------------- 1. grid explorer
 stats = grid_stats(track)
 seasons_grid = GRID.loc[GRID.track == track, "season"]
+# where the picked drivers started this race (grid 0 = pit lane, so no slot to mark)
+race_grid = GRID[(GRID.track == track) & (GRID.season == season)]
+# 2020/2021 had two races at some tracks (Austria, Britain); the lap data is from the first of them
+race_dates = sorted(race_grid.date.unique())
+race_grid = race_grid[race_grid.date == race_dates[0]].set_index("driver") if race_dates else race_grid.set_index("driver")
+race_label = (f"{season} race" if len(race_dates) < 2
+              else f"{season} race ({pd.Timestamp(race_dates[0]):%-d %b}, first of {len(race_dates)} here)")
+drv_starts = {d: race_grid.loc[d] for d in drvs if d in race_grid.index}
 
-c1, c3 = st.columns([3.8, 1.2], vertical_alignment="bottom")
-with c1:
-    st.markdown(
-        "<span style='font-size:1.65rem;font-weight:700;line-height:1.2'>"
-        "<span class='badge'>1</span>Grid Explorer</span>",
-        unsafe_allow_html=True, help=HELP["grid"], width="content",
-    )
-with c3:
-    st.button("Reset grid ↺", key="reset_grid", on_click=reset, args=("metric", "grid"),
-              use_container_width=True)
+st.markdown(
+    "<span style='font-size:1.65rem;font-weight:700;line-height:1.2'>"
+    "<span class='badge'>1</span>Grid Explorer</span>",
+    unsafe_allow_html=True, help=HELP["grid"], width="content",
+)
 metric = st.session_state.metric   # the selector itself sits under the grid map
 
 
@@ -327,7 +366,10 @@ def place_shifts(places: dict[int, int]) -> dict[int, int]:
     return {gp: i + 1 - places[gp] for i, gp in enumerate(sorted(places))}
 
 
-def grid_figure(stats: pd.DataFrame, metric: str, selected: int) -> go.Figure:
+def grid_figure(stats: pd.DataFrame, metric: str, selected: int,
+                marks: dict[int, tuple[str, str]] | None = None) -> go.Figure:
+    """`marks`: grid slot -> (driver code, colour) for the picked drivers' starting slots."""
+    marks = marks or {}
     vals = stats[metric]
     places = metric_places(vals, metric)
     shifts = place_shifts(places)
@@ -367,6 +409,18 @@ def grid_figure(stats: pd.DataFrame, metric: str, selected: int) -> go.Figure:
         shapes.append(dict(type="rect", x0=xc - slot_w / 2, x1=xc + slot_w / 2, y0=yc - slot_h / 2,
                            y1=yc + slot_h / 2, fillcolor=fill, layer="below",
                            line=dict(color=F1_RED if gp == selected else fill, width=2 if gp == selected else 0)))
+        if gp in marks:   # a picked driver started here: outline just inside the box + name tag below it
+            code, c = marks[gp]
+            inset = 0.035
+            shapes.append(dict(type="rect", x0=xc - slot_w / 2 + inset, x1=xc + slot_w / 2 - inset,
+                               y0=yc - slot_h / 2 + inset, y1=yc + slot_h / 2 - inset, layer="above",
+                               fillcolor="rgba(0,0,0,0)", line=dict(color=c, width=3)))
+            shapes.append(dict(type="rect", xref="x", yref="y", layer="above", xsizemode="pixel",
+                               ysizemode="pixel", xanchor=xc, yanchor=yc - slot_h / 2,
+                               x0=-15, x1=15, y0=-2, y1=-16, fillcolor=c, line=dict(width=0)))
+            fig.add_annotation(x=xc, y=yc - slot_h / 2, text=f"<b>{code}</b>", showarrow=False,
+                               xanchor="center", yanchor="middle", yshift=-9,
+                               font=dict(size=9, color="#ffffff"))
         dark = has and norm(v) > 0.45
         txt_color = "#ffffff" if (dark or not has) else "#0b0b0b"
         xs.append(xc); ys.append(yc)
@@ -416,9 +470,23 @@ with g_left:
     st.markdown(f"**{METRICS[metric]} by starting slot · {track}**  "
                 f"<span style='color:{MUTED}'>{seasons_grid.min()}–{seasons_grid.max()}, "
                 f"{seasons_grid.nunique()} races · darker = better</span>", unsafe_allow_html=True)
-    st.plotly_chart(grid_figure(stats, metric, st.session_state.grid), key=f"gridmap_{nonce}",
+    marks = {int(r.grid): (d, drv_color[d]) for d, r in drv_starts.items() if 1 <= r.grid <= GRID_SLOTS}
+    st.plotly_chart(grid_figure(stats, metric, st.session_state.grid, marks), key=f"gridmap_{nonce}",
                     on_select=on_grid_click, selection_mode="points", use_container_width=True,
                     config={"displayModeBar": False})
+    if drvs:
+        def start_note(d: str) -> str:
+            dot = f"<span style='color:{drv_color[d]}'>●</span> <b>{names[d]}</b>"
+            if d not in drv_starts:
+                return f"{dot}: no {season} result here"
+            r = drv_starts[d]
+            start = "pit lane" if r.grid == 0 else f"P{int(r.grid)}"
+            status = str(r.status)
+            finished = status == "Finished" or status == "Lapped" or status.startswith("+")
+            end = f"finished P{int(r.position)}" if finished else f"out ({status.lower()}), classified P{int(r.position)}"
+            return f"{dot} started {start}, {end}"
+        st.markdown(f"<span style='font-size:0.92em'>{race_label}: "
+                    + " &nbsp;·&nbsp; ".join(start_note(d) for d in drvs) + "</span>", unsafe_allow_html=True)
     st.segmented_control("Colour the grid by", list(METRICS), key="metric", format_func=METRICS.get,
                          required=True, width="stretch")
     st.markdown(
@@ -449,45 +517,49 @@ with g_right:
             m4.metric("Starts (n)", int(row["races"]))
             winners = GRID[(GRID.track == track) & (GRID.grid == gp) & (GRID.position == 1)]
             if not winners.empty:
-                st.caption("Won from here: " + ", ".join(
-                    f"{r.driver_name} ({r.season})" for r in winners.sort_values("season").itertuples()))
+                with st.expander(f"Won from here ({len(winners)})", expanded=False):
+                    st.caption(", ".join(f"{r.driver_name} ({r.season})"
+                                         for r in winners.sort_values("season").itertuples()))
             st.caption(f"Small sample (n = {int(row['races'])}): treat percentages with caution. Weather, "
                        "crashes, safety cars and strategy also affect outcomes.")
 
 # --------------------------------------------------------------------------- 2. segment explorer
 st.markdown("<div class='rule' style='border-color:#e1e0d9;border-width:1px;margin-top:1rem'></div>",
             unsafe_allow_html=True)
-# seasons with lap timing for this circuit (FastF1 timing starts in 2018)
-lap_seasons = sorted(LAPS.loc[LAPS.track == track, "season"].unique().tolist(), reverse=True) or [None]
-if st.session_state.season not in lap_seasons:
-    st.session_state.season = int(lap_seasons[0])
+st.markdown(
+    "<span style='font-size:1.65rem;font-weight:700;line-height:1.2'>"
+    "<span class='badge'>2</span>Segment Explorer</span>",
+    unsafe_allow_html=True, help=HELP["segment"], width="content",
+)
 
-s1c, s2c, s3c, s4c = st.columns([2.0, 0.9, 2.6, 1.1], vertical_alignment="bottom")
-with s1c:
-    st.markdown(
-        "<span style='font-size:1.65rem;font-weight:700;line-height:1.2'>"
-        "<span class='badge'>2</span>Segment Explorer</span>",
-        unsafe_allow_html=True, help=HELP["segment"], width="content",
-    )
-with s2c:
-    st.selectbox("Season", lap_seasons, key="season")
-with s3c:
-    st.segmented_control("Segment", list(SECTORS), key="sector", format_func=SECTORS.get,
-                         selection_mode="single", on_change=on_sector_change)
-with s4c:
-    st.button("Reset segment ↺", key="reset_seg", on_click=reset, args=("sector", "drivers", "tyre"),
-              use_container_width=True)
-season, sector = st.session_state.season, st.session_state.sector or 0
-
-col = {0: "lap_time", 1: "s1", 2: "s2", 3: "s3"}[sector]
-is_lap = sector == 0
 # tyre filter options: the compounds used in this race, softest first, with lap counts
 race_all = race_laps(track, season)
 tyre_counts = race_all.compound.value_counts()
 tyre_opts = ["All"] + [c for c in COMPOUNDS if c in tyre_counts.index]
 if st.session_state.tyre not in tyre_opts:      # e.g. switched to a race without that compound
     st.session_state.tyre = "All"
-tyre = st.session_state.tyre
+
+# one selector box: which part of the lap, on which tyre
+with st.container(border=True, key="filters"):
+    f1, f2 = st.columns([1, 6], vertical_alignment="center")
+    f1.markdown("**Segment**")
+    with f2:
+        st.segmented_control("Segment", list(SECTORS), key="sector", format_func=SECTORS.get,
+                             selection_mode="single", on_change=on_sector_change,
+                             label_visibility="collapsed", width="stretch")
+    f3, f4 = st.columns([1, 6], vertical_alignment="center")
+    f3.markdown("**Tyre**")
+    with f4:
+        st.segmented_control("Tyre", tyre_opts, key="tyre", required=True, width="stretch",
+                             label_visibility="collapsed",
+                             format_func=lambda c: "Inter" if c == "Intermediate" else c)
+    st.caption(f"Clean laps per tyre in {season}: "
+               + " · ".join(f"{c} {tyre_counts[c]:,}" for c in tyre_opts[1:]))
+sector, tyre = st.session_state.sector or 0, st.session_state.tyre
+
+col = {0: "lap_time", 1: "s1", 2: "s2", 3: "s3"}[sector]
+is_lap = sector == 0
+tyre_title = "" if tyre == "All" else f" · {tyre} tyres"
 ft, fw = field_bins(track, season, col, tyre)    # the field (on the selected tyre): times + weights
 if not len(ft):
     st.info(f"No lap timing available for {track} {season} yet.")
@@ -568,50 +640,33 @@ def track_figure(track: str, sector: int) -> go.Figure:
     return fig
 
 
-driver_opts = RACE_DRIVERS[(RACE_DRIVERS.track == track) & (RACE_DRIVERS.season == season)].sort_values(
-    ["team", "driver_name"])
-labels = {r.driver: f"{r.driver_name} ({r.team})" for r in driver_opts.itertuples()}
-# keep only drivers who raced in this season (the picker hasn't rendered yet, so this is allowed)
-st.session_state.drivers = [d for d in st.session_state.drivers if d in labels][:MAX_DRIVERS]
-drvs = st.session_state.drivers
-# each driver keeps their colour while selected, so removing one doesn't recolour the others
-kept = {d: c for d, c in st.session_state.get("drv_colors", {}).items() if d in drvs}
-free = [c for c in DRIVER_COLORS if c not in kept.values()]
-drv_color = {d: kept[d] if d in kept else free.pop(0) for d in drvs}
-st.session_state.drv_colors = drv_color
+st.markdown(f"**Circuit map · {track}**  <span style='color:{MUTED}'>click a sector</span>",
+            unsafe_allow_html=True)
+st.plotly_chart(track_figure(track, sector), key=f"trackmap_{track}_{nonce}", on_select=on_map_click,
+                selection_mode="points", use_container_width=True, config={"displayModeBar": False})
 
-m_left, m_right = st.columns(2)
-with m_left:
-    st.markdown(f"**Circuit map · {track}**  <span style='color:{MUTED}'>click a sector</span>",
-                unsafe_allow_html=True)
-    st.plotly_chart(track_figure(track, sector), key=f"trackmap_{track}_{nonce}", on_select=on_map_click,
-                    selection_mode="points", use_container_width=True, config={"displayModeBar": False})
+rl = segment_laps(track, season, tyre)
+dtimes = {d: rl.loc[rl.driver == d, col].to_numpy() for d in drvs}
+dtimes = {d: t for d, t in dtimes.items() if len(t)}
+field_median = field_stat(track, season, col, "median", tyre)
+gaps = {d: float(np.median(t) - field_median) for d, t in dtimes.items()}
+k1, k2, k3 = st.columns(3)
+k1.metric(f"{SECTORS[sector]} median", fmt_time(field_median, is_lap))
+k2.metric("Fastest clean lap" if is_lap else "Fastest sector",
+          fmt_time(field_stat(track, season, col, "fastest", tyre), is_lap))
+if gaps:
+    best = min(gaps, key=gaps.get)
+    gap = gaps[best]
+    # one value only, coloured green (faster) or red (slower) via the container's CSS key
+    with k3.container(key="gap_faster" if gap < 0 else "gap_slower"):
+        st.metric(f"{best} vs field (median)" if len(gaps) == 1 else f"Quickest of {len(gaps)}: {best}",
+                  f"{abs(gap):.3f}s {'faster' if gap < 0 else 'slower'}")
+else:
+    k3.metric("Driver vs field", "–")
 
-    rl = segment_laps(track, season, tyre)
-    dtimes = {d: rl.loc[rl.driver == d, col].to_numpy() for d in drvs}
-    dtimes = {d: t for d, t in dtimes.items() if len(t)}
-    field_median = field_stat(track, season, col, "median", tyre)
-    gaps = {d: float(np.median(t) - field_median) for d, t in dtimes.items()}
-    k1, k2, k3 = st.columns(3)
-    k1.metric(f"{SECTORS[sector]} median", fmt_time(field_median, is_lap))
-    k2.metric("Fastest clean lap" if is_lap else "Fastest sector", fmt_time(field_stat(track, season, col, "fastest", tyre), is_lap))
-    if gaps:
-        best = min(gaps, key=gaps.get)
-        gap = gaps[best]
-        # one value only, coloured green (faster) or red (slower) via the container's CSS key
-        with k3.container(key="gap_faster" if gap < 0 else "gap_slower"):
-            st.metric(f"{best} vs field (median)" if len(gaps) == 1 else f"Quickest of {len(gaps)}: {best}",
-                      f"{abs(gap):.3f}s {'faster' if gap < 0 else 'slower'}")
-    else:
-        k3.metric("Driver vs field", "–")
-
-with m_right:
-    tyre_title = "" if tyre == "All" else f" · {tyre} tyres"
-    st.markdown(f"**Time distribution · {track} {season} · {SECTORS[sector]}{tyre_title}**", help=HELP["dist"])
-    st.segmented_control(
-        "Tyre", tyre_opts, key="tyre", required=True, width="stretch",
-        format_func=lambda c: "Inter" if c == "Intermediate" else c)
-    st.caption("Clean laps per tyre: " + " · ".join(f"{c} {tyre_counts[c]:,}" for c in tyre_opts[1:]))
+d_left, d_right = st.columns(2, gap="large")
+with d_left:
+    st.markdown(f"**Time distribution · {season} · {SECTORS[sector]}{tyre_title}**", help=HELP["dist"])
     fig = go.Figure()
     if len(ft):
         lo, hi = weighted_percentile(ft, fw, [0.5, 99.5])
@@ -672,19 +727,6 @@ with m_right:
     short = [labels[d] for d, t in dtimes.items() if len(t) < 3]
     if short:
         st.caption(f"Fewer than 3 laps for {', '.join(short)} on this selection: median line only.")
-    # colour each picked driver's chip to match their curve (chip i is the i-th driver in the list)
-    st.markdown("<style>" + "".join(
-        f".st-key-drivers [data-tag-index='{i}'] {{ background-color: {drv_color[d]} !important; "
-        "color: #fff !important; }" for i, d in enumerate(drvs))
-        + ".st-key-drivers [data-tag-index] * { color: #fff !important; fill: #fff !important; }</style>",
-        unsafe_allow_html=True)
-    d1, d2 = st.columns([3, 1], vertical_alignment="bottom")
-    with d1:
-        st.multiselect(f"Compare drivers (up to {MAX_DRIVERS})", list(labels), key="drivers",
-                       format_func=labels.get, max_selections=MAX_DRIVERS, select_all=False,
-                       placeholder="Driver Name (Team)", wrap=True)
-    with d2:
-        st.button("Clear all", on_click=reset, args=("drivers",), use_container_width=True, disabled=not drvs)
     missing = [labels[d] for d in drvs if d not in dtimes]
     if missing:
         st.caption(f"No clean laps{'' if tyre == 'All' else f' on {tyre} tyres'} for {', '.join(missing)}.")
@@ -702,107 +744,110 @@ with m_right:
                "are removed).")
 
 
-# NEW PLOT: Top 10 fastest drivers for the current track, season, segment, and tyre selection
-if not rl.empty:
-    top10 = rl.groupby("driver", as_index=False)[col].min().nsmallest(10, col)
-    best_t = float(top10[col].iloc[0])
-    top10["gap"] = top10[col] - best_t
-    top10["label"] = top10["driver"].map(lambda d: labels.get(d, d))
-    top10["text"] = [
-        f"<span style='color:{drv_color[d]}'><b>{fmt_time(t, is_lap)} (fastest)</b></span>" if (g == 0 and d in drv_color)
-        else f"{fmt_time(t, is_lap)} (fastest)" if g == 0
-        else f"<span style='color:{drv_color[d]}'><b>+{g:.3f}s ({fmt_time(t, is_lap)})</b></span>" if d in drv_color
-        else f"+{g:.3f}s ({fmt_time(t, is_lap)})"
-        for d, t, g in zip(top10["driver"], top10[col], top10["gap"])
-    ]
-    # Highlight drivers selected in the comparison picker; use neutral blue for others
-    bar_colors = [drv_color.get(d, "#9ec5f4") for d in top10["driver"]]
-    y_ticktext = [
-        f"<span style='color:{drv_color[d]}'><b>{lbl}</b></span>" if d in drv_color else lbl
-        for d, lbl in zip(top10["driver"], top10["label"])
-    ]
+with d_right:
+    # NEW PLOT: Top 10 fastest drivers for the current track, season, segment, and tyre selection
+    if not rl.empty:
+        top10 = rl.groupby("driver", as_index=False)[col].min().nsmallest(10, col)
+        best_t = float(top10[col].iloc[0])
+        top10["gap"] = top10[col] - best_t
+        top10["label"] = top10["driver"].map(lambda d: names.get(d, d))   # names only: half-width chart
+        top10["text"] = [
+            f"<span style='color:{drv_color[d]}'><b>{fmt_time(t, is_lap)} (fastest)</b></span>" if (g == 0 and d in drv_color)
+            else f"{fmt_time(t, is_lap)} (fastest)" if g == 0
+            else f"<span style='color:{drv_color[d]}'><b>+{g:.3f}s ({fmt_time(t, is_lap)})</b></span>" if d in drv_color
+            else f"+{g:.3f}s ({fmt_time(t, is_lap)})"
+            for d, t, g in zip(top10["driver"], top10[col], top10["gap"])
+        ]
+        # Highlight drivers selected in the comparison picker; use neutral blue for others
+        bar_colors = [drv_color.get(d, "#9ec5f4") for d in top10["driver"]]
+        y_ticktext = [
+            f"<span style='color:{drv_color[d]}'><b>{lbl}</b></span>" if d in drv_color else lbl
+            for d, lbl in zip(top10["driver"], top10["label"])
+        ]
 
-    max_gap = float(top10["gap"].max())
-    x_max = max(max_gap * 1.3, 0.1)
-    top10_key = f"top10_{st.session_state.get('top10_nonce', 0)}"
+        max_gap = float(top10["gap"].max())
+        x_max = max(max_gap * 1.3, 0.1)
+        top10_key = f"top10_{st.session_state.get('top10_nonce', 0)}"
 
-    def on_top10_click() -> None:
-        pts = st.session_state.get(top10_key, {}).get("selection", {}).get("points", [])
-        if not pts:
-            return
-        cd = pts[0].get("customdata")
-        if not cd or len(cd) < 3:
-            return
-        drv = cd[2]
-        cur = list(st.session_state.drivers)
-        if drv in cur:
-            cur.remove(drv)                    # click again to deselect
-        elif len(cur) < MAX_DRIVERS:
-            cur.append(drv)
-        else:
-            cur = cur[1:] + [drv]              # when full, replace the oldest selection
-        st.session_state.drivers = cur
-        st.session_state.top10_nonce = st.session_state.get("top10_nonce", 0) + 1
+        def on_top10_click() -> None:
+            pts = st.session_state.get(top10_key, {}).get("selection", {}).get("points", [])
+            if not pts:
+                return
+            cd = pts[0].get("customdata")
+            if not cd or len(cd) < 3:
+                return
+            drv = cd[2]
+            cur = list(st.session_state.drivers)
+            if drv in cur:
+                cur.remove(drv)                    # click again to deselect
+            elif len(cur) < MAX_DRIVERS:
+                cur.append(drv)
+            else:
+                cur = cur[1:] + [drv]              # when full, replace the oldest selection
+            st.session_state.drivers = cur
+            st.session_state.top10_nonce = st.session_state.get("top10_nonce", 0) + 1
 
-    st.markdown(
-        f"**Top 10 fastest drivers · {track} {season} · {SECTORS[sector]}{tyre_title}**  "
-        f"<span style='color:{MUTED}'>click a bar to compare</span>",
-        unsafe_allow_html=True,
-    )
-    fig_top = go.Figure()
-    # Visible bars encoding true gap from 0s
-    fig_top.add_trace(go.Bar(
-        x=top10["gap"],
-        y=top10["label"],
-        orientation="h",
-        marker_color=bar_colors,
-        text=top10["text"],
-        textposition="outside",
-        cliponaxis=False,
-        hoverinfo="skip",
-    ))
-    # Invisible hit-area bars so the 0s fastest row and narrow bars are easy to click
-    fig_top.add_trace(go.Bar(
-        x=np.maximum(top10["gap"], x_max * 0.22),
-        y=top10["label"],
-        orientation="h",
-        marker_color="rgba(0,0,0,0)",
-        customdata=np.stack(
-            [[fmt_time(t, is_lap) for t in top10[col]], top10["gap"], top10["driver"]],
-            axis=1,
-        ),
-        hovertemplate="<b>%{y}</b><br>Best: %{customdata[0]} (+%{customdata[1]:.3f}s)<br>Click to toggle<extra></extra>",
-    ))
-    fig_top.update_layout(
-        height=340,
-        margin=dict(l=8, r=130, t=8, b=8),
-        barmode="overlay",
-        dragmode=False,
-        clickmode="event+select",
-        showlegend=False,
-        paper_bgcolor="rgba(0,0,0,0)",
-        plot_bgcolor="rgba(0,0,0,0)",
-        xaxis=dict(
-            title_text="Gap to fastest (s) →",
-            range=[0, x_max],  # keep a true 0 baseline with room for outside labels
-            ticksuffix="s",
-        ),
-        yaxis=dict(
-            autorange="reversed",  # fastest driver at the top
-            title_text="",
-            tickmode="array",
-            tickvals=top10["label"],
-            ticktext=y_ticktext,
-        ),
-    )
-    st.plotly_chart(
-        fig_top,
-        key=top10_key,
-        on_select=on_top10_click,
-        selection_mode="points",
-        use_container_width=True,
-        config={"displayModeBar": False},
-    )
+        st.markdown(
+            f"**Top 10 fastest · {season} · {SECTORS[sector]}{tyre_title}**  "
+            f"<span style='color:{MUTED}'>click a bar to compare</span>",
+            unsafe_allow_html=True,
+        )
+        fig_top = go.Figure()
+        # Visible bars encoding true gap from 0s
+        fig_top.add_trace(go.Bar(
+            x=top10["gap"],
+            y=top10["label"],
+            orientation="h",
+            marker_color=bar_colors,
+            text=top10["text"],
+            textposition="outside",
+            cliponaxis=False,
+            hoverinfo="skip",
+        ))
+        # Invisible hit-area bars so the 0s fastest row and narrow bars are easy to click
+        fig_top.add_trace(go.Bar(
+            x=np.maximum(top10["gap"], x_max * 0.22),
+            y=top10["label"],
+            orientation="h",
+            marker_color="rgba(0,0,0,0)",
+            customdata=np.stack(
+                [[fmt_time(t, is_lap) for t in top10[col]], top10["gap"], top10["driver"]],
+                axis=1,
+            ),
+            hovertemplate="<b>%{y}</b><br>Best: %{customdata[0]} (+%{customdata[1]:.3f}s)<br>Click to toggle<extra></extra>",
+        ))
+        fig_top.update_layout(
+            height=400,
+            margin=dict(l=8, r=130, t=8, b=8),
+            barmode="overlay",
+            dragmode=False,
+            clickmode="event+select",
+            showlegend=False,
+            paper_bgcolor="rgba(0,0,0,0)",
+            plot_bgcolor="rgba(0,0,0,0)",
+            xaxis=dict(
+                title_text="Gap to fastest (s) →",
+                range=[0, x_max],  # keep a true 0 baseline with room for outside labels
+                ticksuffix="s",
+            ),
+            yaxis=dict(
+                autorange="reversed",  # fastest driver at the top
+                title_text="",
+                tickmode="array",
+                tickvals=top10["label"],
+                ticktext=y_ticktext,
+            ),
+        )
+        st.plotly_chart(
+            fig_top,
+            key=top10_key,
+            on_select=on_top10_click,
+            selection_mode="points",
+            use_container_width=True,
+            config={"displayModeBar": False},
+        )
+    else:
+        st.info("No clean laps on this selection.")
 
 st.caption("Data: all via FastF1. Race results through its Jolpica-F1 (Ergast) interface, lap/sector timing "
            "and car positions from F1 live timing, track outline and corners from MultiViewer. Grid, maps and "
