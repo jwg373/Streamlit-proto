@@ -19,7 +19,7 @@ from f1data import COMPOUNDS, TRACK_LABEL, TRACKS
 st.set_page_config(page_title="F1 Circuit Explorer", page_icon="🏁", layout="wide")
 
 DATA = Path(__file__).parent / "data"
-GRID_SLOTS = 20
+GRID_SLOTS = 22
 GRID_H = 360            # grid chart height (px); the sorted list beside it is sized to match
 METRICS = {"win": "Win %", "podium": "Podium %", "finish": "Avg finish"}
 SECTORS = {0: "Full lap", 1: "Sector 1", 2: "Sector 2", 3: "Sector 3"}
@@ -334,7 +334,8 @@ st.markdown("<style>" + "".join(
     unsafe_allow_html=True)
 
 # --------------------------------------------------------------------------- 1. grid explorer
-stats = grid_stats(track)
+n_slots = 22 if season == 2026 else 20
+stats = grid_stats(track).reindex(range(1, n_slots + 1))
 seasons_grid = GRID.loc[GRID.track == track, "season"]
 # where the picked drivers started this race (grid 0 = pit lane, so no slot to mark)
 race_grid = GRID[(GRID.track == track) & (GRID.season == season)]
@@ -344,6 +345,23 @@ race_grid = race_grid[race_grid.date == race_dates[0]].set_index("driver") if ra
 race_label = (f"{season} race" if len(race_dates) < 2
               else f"{season} race ({pd.Timestamp(race_dates[0]):%-d %b}, first of {len(race_dates)} here)")
 drv_starts = {d: race_grid.loc[d] for d in drvs if d in race_grid.index}
+
+# Auto-sync Details slot only when track, season, or picked drivers change (keeps manual clicks unlocked)
+sync_key = (track, season, tuple(drvs))
+if st.session_state.get("_grid_sync_key") != sync_key:
+    st.session_state._grid_sync_key = sync_key
+    if drvs:
+        picked_slot = next(
+            (int(drv_starts[d].grid) for d in reversed(drvs)
+             if d in drv_starts and 1 <= int(drv_starts[d].grid) <= n_slots),
+            None,
+        )
+        if picked_slot is not None:
+            st.session_state.grid = picked_slot
+    else:
+        st.session_state.grid = 1
+if st.session_state.grid > n_slots:   # reset selection if switching from 2026 (22 cars) back to 20 cars
+    st.session_state.grid = 1
 
 st.markdown(
     "<span style='font-size:1.65rem;font-weight:700;line-height:1.2'>"
@@ -381,7 +399,7 @@ def ramp_text(t: float) -> str:
 
 
 def grid_figure(stats: pd.DataFrame, metric: str, selected: int,
-                marks: dict[int, tuple[str, str]] | None = None) -> go.Figure:
+                marks: dict[int, tuple[str, str]] | None = None, n_slots: int = 20) -> go.Figure:
     """`marks`: grid slot -> (driver code, colour) for the picked drivers' starting slots."""
     marks = marks or {}
     vals = stats[metric]
@@ -390,7 +408,7 @@ def grid_figure(stats: pd.DataFrame, metric: str, selected: int,
     norm = metric_norm(vals, metric)
 
     fig = go.Figure()
-    cols = GRID_SLOTS // 2
+    cols = n_slots // 2
     slot_w, slot_h = 0.78, 0.8
     front_x = 0.0
     shapes = [dict(type="rect", x0=-cols - 0.25, x1=front_x + 0.75, y0=-0.62, y1=1.62,
@@ -404,7 +422,7 @@ def grid_figure(stats: pd.DataFrame, metric: str, selected: int,
     shapes.append(dict(type="line", x0=-cols, x1=front_x + 0.2, y0=0.5, y1=0.5, layer="below",
                        line=dict(color="rgba(244,244,240,.35)", width=1.5, dash="dash")))
     xs, ys, texts, colors_txt, custom = [], [], [], [], []
-    for gp in range(1, GRID_SLOTS + 1):
+    for gp in range(1, n_slots + 1):
         col, even = (gp - 1) // 2, gp % 2 == 0
         xc = front_x - col - (0.5 if even else 0) - slot_w / 2
         yc = 0 if even else 1
@@ -418,7 +436,8 @@ def grid_figure(stats: pd.DataFrame, metric: str, selected: int,
                                 f"L {x_front},{yc - slot_h / 2 - 0.04} L {x_front - 0.14},{yc - slot_h / 2 - 0.04}"))
         shapes.append(dict(type="rect", x0=xc - slot_w / 2, x1=xc + slot_w / 2, y0=yc - slot_h / 2,
                            y1=yc + slot_h / 2, fillcolor=fill, layer="below",
-                           line=dict(color=F1_RED if gp == selected else fill, width=2 if gp == selected else 0)))
+                           line=dict(color=F1_RED if (gp == selected and gp not in marks) else fill,
+                                     width=2 if (gp == selected and gp not in marks) else 0)))
         if gp in marks:   # a picked driver started here: outline just inside the box + name tag below it
             code, c = marks[gp]
             inset = 0.035
@@ -454,7 +473,8 @@ def grid_figure(stats: pd.DataFrame, metric: str, selected: int,
         custom.append([gp, fmt_metric("win", stats.at[gp, "win"]), fmt_metric("podium", stats.at[gp, "podium"]),
                        fmt_metric("finish", stats.at[gp, "finish"]), 0 if pd.isna(r) else int(r), place])
     fig.add_trace(go.Scatter(
-        x=xs, y=ys, mode="markers+text", text=texts, textfont=dict(color=colors_txt, size=12),
+        x=xs, y=ys, mode="markers+text", text=texts,
+        textfont=dict(color=colors_txt, size=11 if n_slots > 20 else 12),
         marker=dict(size=46, symbol="square", color="rgba(0,0,0,0.01)"),
         customdata=custom, showlegend=False,
         hovertemplate="<b>P%{customdata[0]}</b><br>Win: %{customdata[1]}<br>Podium: %{customdata[2]}"
@@ -475,47 +495,73 @@ def grid_figure(stats: pd.DataFrame, metric: str, selected: int,
 
 
 def rank_list_html(stats: pd.DataFrame, metric: str, selected: int,
-                   marks: dict[int, tuple[str, str]]) -> str:
-    """The grid slots sorted best first on the metric (same order and ties rule as the +/− badges), each
-    a rounded pill in its heatmap colour; slots with no starts go last in grey. Sized to sit beside the
-    grid chart: a header in the chart's 28 px top margin, then 20 equal rows over the asphalt."""
+                   marks: dict[int, tuple[str, str]], n_slots: int = 20) -> str:
+    """Sorted grid slots: length-encoded mini bars for Win/Podium %, dot plot on 1..n_slots for Avg finish."""
     vals = stats[metric]
     norm = metric_norm(vals, metric)
     places = metric_places(vals, metric)
-    order = sorted(places, key=places.get) + [gp for gp in range(1, GRID_SLOTS + 1) if gp not in places]
-    row = (GRID_H - 28 - 8) // GRID_SLOTS        # px per row: the asphalt spans the plot area
+    order = sorted(places, key=places.get) + [gp for gp in range(1, n_slots + 1) if gp not in places]
+    row = (GRID_H - 28 - 8) // n_slots
+    bar_h = max(6, row - 9)
     rows = []
     for i, gp in enumerate(order, 1):
         v = vals.get(gp)
         has = gp in places
-        fill = seq_color(norm(v)) if has else "#5a5a57"
-        text = ramp_text(norm(v)) if has else "#ffffff"
-        ring = (f"box-shadow:0 0 0 2px {F1_RED};" if gp == selected
-                else f"box-shadow:0 0 0 2px {marks[gp][1]};" if gp in marks else "")
+        t = norm(v) if has else 0.0
+        fill = seq_color(t) if has else "#5a5a57"
+        ring = (f"box-shadow:0 0 0 1.5px {marks[gp][1]};" if gp in marks
+                else f"box-shadow:0 0 0 1.5px {F1_RED};" if gp == selected else "")
+        if metric == "finish":
+            # Dot plot on a true 1..n_slots scale (left = P1 better, right = back of grid)
+            pos = max(0.0, min(100.0, (v - 1) / max(n_slots - 1, 1) * 100)) if has else 0.0
+            dot_html = (
+                f"<div style='position:absolute;top:50%;left:{pos:.1f}%;width:7px;height:7px;"
+                f"border-radius:50%;background:{fill};transform:translate(-50%,-50%)'></div>"
+                if has else ""
+            )
+            viz_html = (
+                f"<div style='flex:1;padding:0 4px;display:flex;align-items:center'>"
+                f"<div style='position:relative;width:100%;height:2px;background:rgba(137,135,129,0.28);"
+                f"border-radius:1px'>{dot_html}</div></div>"
+            )
+        else:
+            pct = max(0.0, min(100.0, t * 100)) if has else 0.0
+            viz_html = (
+                f"<div style='flex:1;height:{bar_h}px;border-radius:1px;"
+                f"background:rgba(137,135,129,0.18);overflow:hidden'>"
+                f"<div style='width:{pct:.1f}%;height:100%;background:{fill};border-radius:1px'></div></div>"
+            )
         rows.append(
             f"<div style='display:flex;align-items:center;gap:4px;height:{row}px'>"
-            f"<span style='width:16px;text-align:right;font-size:10px;color:{MUTED}'>{i if has else ''}</span>"
-            f"<span style='flex:1;display:flex;justify-content:space-between;align-items:center;"
-            f"height:{row - 3}px;padding:0 8px;border-radius:{row}px;background:{fill};color:{text};"
-            f"font-size:11px;line-height:{row - 3}px;"
-            f"{ring}'><b>P{gp}</b><span>{fmt_metric(metric, v)}</span></span></div>")
+            f"<span style='width:15px;text-align:right;font-size:10px;color:{MUTED}'>{i if has else ''}</span>"
+            f"<div style='flex:1;display:flex;align-items:center;gap:5px;height:{row - 2}px;"
+            f"padding:0 6px;border-radius:4px;background:rgba(137,135,129,0.10);{ring}'>"
+            f"<b style='width:24px;font-size:10.5px;white-space:nowrap'>P{gp}</b>"
+            f"{viz_html}"
+            f"<span style='width:32px;text-align:right;font-size:10.5px;white-space:nowrap;"
+            f"color:{'inherit' if has else MUTED}'>{fmt_metric(metric, v)}</span></div></div>"
+        )
     return (f"<div><div style='font-size:10.5px;color:{MUTED};height:32px;line-height:12px;"
             f"padding-top:6px'>Sorted by {METRICS[metric]}</div>" + "".join(rows) + "</div>")
 
 
 g_left, g_right = st.columns([1.75, 1])
 with g_left:
-    st.markdown(f"**{METRICS[metric]} by starting slot · {track}**  "
-                f"<span style='color:{MUTED}'>{seasons_grid.min()}–{seasons_grid.max()}, "
-                f"{seasons_grid.nunique()} races · darker = better</span>", unsafe_allow_html=True)
-    marks = {int(r.grid): (d, drv_color[d]) for d, r in drv_starts.items() if 1 <= r.grid <= GRID_SLOTS}
-    gc, rc = st.columns([4.6, 1], gap="small")
+    grid_note = " · 22-car grid" if n_slots > 20 else ""
+    st.markdown(
+        f"**{METRICS[metric]} by starting slot · {track}** · "
+        f"**All seasons ({seasons_grid.min()}–{seasons_grid.max()}, {seasons_grid.nunique()} races)** "
+        f"<span style='color:{MUTED}'>· darker = better{grid_note}</span>",
+        unsafe_allow_html=True,
+    )
+    marks = {int(r.grid): (d, drv_color[d]) for d, r in drv_starts.items() if 1 <= r.grid <= n_slots}
+    gc, rc = st.columns([3.8, 1.3], gap="small")
     with gc:
-        st.plotly_chart(grid_figure(stats, metric, st.session_state.grid, marks), key=f"gridmap_{nonce}",
+        st.plotly_chart(grid_figure(stats, metric, st.session_state.grid, marks, n_slots), key=f"gridmap_{nonce}",
                         on_select=on_grid_click, selection_mode="points", use_container_width=True,
                         config={"displayModeBar": False})
-    with rc:   # the slots sorted best first, as pills in their heatmap colour
-        st.markdown(rank_list_html(stats, metric, st.session_state.grid, marks), unsafe_allow_html=True)
+    with rc:   # the slots sorted best first, with length-encoded mini bars
+        st.markdown(rank_list_html(stats, metric, st.session_state.grid, marks, n_slots), unsafe_allow_html=True)
     if drvs:
         def start_note(d: str) -> str:
             dot = f"<span style='color:{drv_color[d]}'>●</span> <b>{names[d]}</b>"
@@ -894,6 +940,29 @@ with d_right:
 st.caption("Data: all via FastF1. Race results through its Jolpica-F1 (Ergast) interface, lap/sector timing "
            "and car positions from F1 live timing, track outline and corners from MultiViewer. Grid, maps and "
            "every clean race lap are pre-built by `scripts/build_data.py`. Prototype for DS 511.")
+
+# Sync sticky navbar's solid background with the active Streamlit theme (instant on Light/Dark toggle)
+st.iframe(
+    """
+    <script>
+    const doc = window.parent.document;
+    function syncNavBg() {
+      const nav = doc.querySelector('.st-key-navbar');
+      const app = doc.querySelector('.stApp') || doc.body;
+      if (!nav || !app) return;
+      const bg = getComputedStyle(app).backgroundColor;
+      if (bg && bg !== 'rgba(0, 0, 0, 0)' && bg !== 'transparent') {
+        nav.style.backgroundColor = bg;
+      }
+    }
+    syncNavBg();
+    if (!window.parent._navBgObserver) {
+      window.parent._navBgObserver = new MutationObserver(syncNavBg);
+      window.parent._navBgObserver.observe(doc.head, { childList: true, subtree: true });
+    }
+    </script>
+    """
+)
 
 # Plotly's click-to-select uses the point under the last *hover*. Each rerun redraws the charts, so a click
 # or tap with no mouse movement first (touchscreens) selected nothing until the second try. Sending the chart
