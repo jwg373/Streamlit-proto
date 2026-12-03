@@ -12,6 +12,7 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 import plotly.graph_objects as go
+from plotly.subplots import make_subplots
 import streamlit as st
 
 from f1data import COMPOUNDS, TRACK_LABEL, TRACKS
@@ -35,24 +36,34 @@ SECTOR_COLORS = {
 }
 ASPHALT, PAINT, MUTED = "#3b3b39", "#f4f4f0", "#898781"
 GAIN, LOSS = "#1a9e5c", "#d93a2b"   # faster / slower than the field
-TEAM_COLOR = "#12b886"               # constructor overlay in Strategy Explorer (distinct from blue & driver slots)
+# Pit Wall dark palette for Strategy Explorer: high contrast for Pirelli tyres, amber/white for selection
+PW_BG, PW_CARD, PW_PLOT, PW_BORDER = "#13161f", "#1b1f2b", "#181c26", "#2c3244"
+PW_TEXT, PW_MUTED, PW_GRID = "#f1f3f5", "#9aa1b2", "rgba(154,161,178,0.16)"
+PW_SELECT = "#fbbf24"                # amber selection accent (leaves red exclusively for Soft tyre)
+PW_FIELD_BAR = "#3b82f6"             # field baseline bars on dark Pit Wall surface
+TEAM_COLOR = "#2dd4bf"               # bright teal constructor overlay (distinct from blue, amber & driver slots)
 # one colour per compared driver (neither is the field's blue); more than two curves gets too busy
 DRIVER_COLORS = ["#eb6834", "#d6336c"]
 MAX_DRIVERS = len(DRIVER_COLORS)
 MIN_CURVE_LAPS = 15      # fewer field laps than this on a tyre: bars only, no smoothed curve
 
-# Pirelli compound colours (Hard uses slate-silver so it stays readable on both light and dark themes)
+# Official Pirelli compound colours on the dark Pit Wall background (>7:1 contrast for S / M / H)
+DRY_2018_LADDER = ["Hypersoft", "Ultrasoft", "Supersoft", "Soft", "Medium", "Hard", "Superhard"]
+STRATEGY_COMPOUNDS = ["Soft", "Medium", "Hard", "Intermediate", "Wet"]
 TYRE_COLORS = {
-    "Hypersoft": "#ff7eb6",
-    "Ultrasoft": "#a855f7",
-    "Supersoft": "#fb7185",
-    "Soft": "#e10600",
-    "Medium": "#f5c518",
-    "Hard": "#94a3b8",
-    "Superhard": "#fb923c",
+    "Soft": "#ff3b30",
+    "Medium": "#ffd60a",
+    "Hard": "#f4f6fb",
     "Intermediate": "#22c55e",
     "Wet": "#38bdf8",
-    "Unknown": "#6b7280",
+    "Unknown": "#64748b",
+}
+TYRE_BAND_RGBA = {
+    "Soft": "rgba(255, 59, 48, 0.16)",
+    "Medium": "rgba(255, 214, 10, 0.16)",
+    "Hard": "rgba(244, 246, 251, 0.16)",
+    "Intermediate": "rgba(34, 197, 94, 0.16)",
+    "Wet": "rgba(56, 189, 248, 0.16)",
 }
 TEAM_CANON = {
     "Red Bull Racing": "Red Bull",
@@ -65,6 +76,13 @@ TEAM_CANON = {
     "Kick Sauber": "Sauber",
 }
 CRASH_STATUSES = {"Collision", "Accident", "Collision damage", "Spun off"}
+# One-off FIA rule races excluded from baseline stop averages, plus season-chart explanations
+RULE_2STOP_RACES = {("Monaco", 2025)}
+SEASON_CALLOUTS = {
+    ("Monaco", 2024): "Lap-1 red flag<br>(free tyre swap)",
+    ("Monaco", 2025): "2-stop rule",
+    ("Monaco", 2026): "Late caution<br>(Soft sprint)",
+}
 
 HELP = {
     "grid": "A map of the starting grid. Each slot is coloured by how drivers starting there "
@@ -80,10 +98,10 @@ HELP = {
             "colour; left of the field = faster. The tyre filter keeps only laps on that compound (for the "
             "field and the drivers). Harder tyres are often run later in the race on less fuel, so they can "
             "look quicker than softer ones.",
-    "strategy": "Explore pit-stop counts, tyre compound choices over the seasons, and how lap pace changes "
-                "as tyres age. Filter by constructor (Team), narrow the season range, or highlight a tyre "
-                "compound across charts. Any drivers picked in the top bar are overlaid automatically. "
-                "Click a year in 'Avg pit stops by season' to focus the whole dashboard on that race.",
+    "strategy": "Pit Wall view of race strategy at this circuit: pit-stop distribution (with 2025's one-off "
+                "2-stop rule separated), stacked season stops & retirements (with gaps where no race ran), "
+                "weekend-normalized Soft / Medium / Hard usage since 2018, fuel-corrected tyre wear, and "
+                "each driver's stint timeline for the focused year.",
 }
 
 # the sticky top bar needs a solid background in the active theme
@@ -104,6 +122,49 @@ st.markdown(
       div[data-testid="stMetricValue"] {{ font-size: 1.6rem; }}
       .st-key-gap_faster div[data-testid="stMetricValue"] {{ color: {GAIN}; font-size: 1.35rem; }}
       .st-key-gap_slower div[data-testid="stMetricValue"] {{ color: {LOSS}; font-size: 1.35rem; }}
+      /* Dark Pit Wall theme for Strategy Explorer; amber/white selection leaves red strictly for Soft tyre */
+      .st-key-strategy_shell {{
+        background: {PW_BG}; color: {PW_TEXT}; border: 1px solid {PW_BORDER};
+        border-radius: 12px; padding: 1.15rem 1.3rem 1.35rem; margin-top: 0.55rem;
+      }}
+      .st-key-strategy_shell p, .st-key-strategy_shell label,
+      .st-key-strategy_shell span:not(.badge) {{ color: inherit; }}
+      .st-key-strategy_filters {{
+        background: {PW_CARD} !important; border: 1px solid {PW_BORDER} !important;
+        border-radius: 10px !important; padding: 0.75rem 1rem 0.65rem !important;
+      }}
+      /* Override Streamlit's red active accent inside Strategy Explorer to Pit Wall Amber */
+      .st-key-strategy_shell [data-baseweb="button-group"] button {{
+        background: #232838 !important; color: {PW_TEXT} !important;
+        border: 1px solid {PW_BORDER} !important;
+      }}
+      .st-key-strategy_shell [data-baseweb="button-group"] button[aria-pressed="true"],
+      .st-key-strategy_shell [data-baseweb="button-group"] button[aria-checked="true"] {{
+        background: rgba(251, 191, 36, 0.18) !important; color: {PW_SELECT} !important;
+        border: 1.5px solid {PW_SELECT} !important; font-weight: 700 !important;
+      }}
+      .st-key-strategy_shell [data-baseweb="slider"] div[role="slider"] {{
+        background-color: {PW_SELECT} !important; border-color: #ffffff !important;
+      }}
+      .st-key-strategy_shell [data-testid="stTickBarMin"],
+      .st-key-strategy_shell [data-testid="stTickBarMax"],
+      .st-key-strategy_shell [data-testid="stThumbValue"] {{ color: {PW_MUTED} !important; }}
+      .st-key-strategy_shell [data-baseweb="select"] > div {{
+        background-color: #232838 !important; color: {PW_TEXT} !important;
+        border-color: {PW_BORDER} !important;
+      }}
+      .pw-kpi {{
+        background: {PW_CARD}; border: 1px solid {PW_BORDER}; border-radius: 9px;
+        padding: 0.68rem 0.85rem; height: 100%;
+      }}
+      .pw-kpi-lbl {{ font-size: 0.8rem; color: {PW_MUTED}; margin-bottom: 0.15rem; }}
+      .pw-kpi-val {{ font-size: 1.35rem; font-weight: 700; color: {PW_TEXT}; line-height: 1.2; }}
+      .pw-kpi-sub {{ font-size: 0.78rem; color: {PW_MUTED}; margin-top: 0.22rem; line-height: 1.25; }}
+      .pw-year-chip {{
+        display: inline-flex; align-items: center; gap: 6px; background: rgba(251, 191, 36, 0.14);
+        border: 1.5px solid {PW_SELECT}; color: {PW_SELECT}; border-radius: 999px;
+        padding: 2px 10px; font-size: 0.82rem; font-weight: 700;
+      }}
     </style>
     """,
     unsafe_allow_html=True,
@@ -111,10 +172,25 @@ st.markdown(
 
 
 # --------------------------------------------------------------------------- data
+def normalize_2018_compounds(laps: pd.DataFrame) -> pd.DataFrame:
+    """Relabel 2018's three nominated dry compounds at each race to Soft / Medium / Hard, matching 2019+."""
+    m18 = laps["season"] == 2018
+    if not m18.any():
+        return laps
+    laps = laps.copy()
+    for tr, grp in laps.loc[m18].groupby("track"):
+        dry_used = [c for c in DRY_2018_LADDER if c in set(grp["compound"])]
+        if len(dry_used) == 3:
+            remap = dict(zip(dry_used, ("Soft", "Medium", "Hard")))
+            idx = m18 & (laps["track"] == tr) & laps["compound"].isin(remap)
+            laps.loc[idx, "compound"] = laps.loc[idx, "compound"].map(remap)
+    return laps
+
+
 @st.cache_data
 def load_data():
     names = ("grid_results", "track_map", "corners", "race_drivers")
-    laps = pd.read_csv(DATA / "laps.csv.gz")
+    laps = normalize_2018_compounds(pd.read_csv(DATA / "laps.csv.gz"))
     return (*(pd.read_csv(DATA / f"{name}.csv") for name in names), laps)
 
 
@@ -245,18 +321,24 @@ def track_strategy_data(track: str) -> tuple[pd.DataFrame, pd.DataFrame, pd.Data
     age_jump = tl_cur.notna() & tl_prev.notna() & ((tlaps.lap - tlaps.lap.shift()) != (tl_cur - tl_prev))
     new_stint = (~same_drv) | comp_chg | age_jump
     tlaps["stint"] = new_stint.groupby([tlaps.season, tlaps.driver]).cumsum()
+    tlaps["tl_num"] = tl_cur
 
     stints = tlaps.groupby(["season", "driver", "driver_name", "team_clean", "stint"], as_index=False).agg(
         compound=("compound", "first"),
         clean_laps=("lap", "size"),
+        first_lap=("lap", "min"),
+        last_lap=("lap", "max"),
+        first_tl=("tl_num", "first"),
     )
     drv_strat = stints.groupby(["season", "driver", "driver_name", "team_clean"], as_index=False).agg(
         stints=("stint", "size"),
         clean_laps=("clean_laps", "sum"),
         median_stint_laps=("clean_laps", "median"),
+        first_lap=("first_lap", "min"),
+        last_lap=("last_lap", "max"),
+        first_tl=("first_tl", "first"),
         strategy=("compound", lambda cs: " → ".join(c for c in cs if c != "Unknown")),
     )
-    drv_strat["stops"] = drv_strat["stints"] - 1
     drv_strat = drv_strat.merge(
         g[["season", "driver", "position", "status", "finished", "crash"]],
         on=["season", "driver"],
@@ -264,29 +346,198 @@ def track_strategy_data(track: str) -> tuple[pd.DataFrame, pd.DataFrame, pd.Data
     )
     drv_strat["finished"] = drv_strat["finished"].astype("boolean").fillna(False).astype(bool)
     drv_strat["crash"] = drv_strat["crash"].astype("boolean").fillna(False).astype(bool)
+
+    # Catch pit stops hidden before the first clean lap (early VSC/SC/traffic stops) or on the penultimate lap.
+    # A race-wide Lap-1 red-flag swap (e.g. Monaco 2024) sets first_off == 1 for >=5 cars and is NOT a pit stop.
+    drv_strat["first_off"] = drv_strat["first_lap"] - drv_strat["first_tl"]
+    off1_by_season = drv_strat.groupby("season")["first_off"].transform(lambda s: (s == 1).sum())
+    pre_stop = drv_strat["first_off"].notna() & (
+        (drv_strat["first_off"] >= 2) | ((drv_strat["first_off"] == 1) & (off1_by_season < 5))
+    )
+    max_race_lap = drv_strat.groupby("season")["last_lap"].transform("max")
+    end_cars = drv_strat.groupby("season")["last_lap"].transform(lambda s: (s == s.max()).sum())
+    late_stop = (
+        (drv_strat["status"].fillna("") == "Finished")
+        & (end_cars >= 3)
+        & (drv_strat["last_lap"] == max_race_lap - 2)
+    )
+    drv_strat["pre_stop"] = pre_stop.astype(int)
+    drv_strat["late_stop"] = late_stop.astype(int)
+    drv_strat["stops"] = (drv_strat["stints"] - 1) + drv_strat["pre_stop"] + drv_strat["late_stop"]
     return tlaps, drv_strat, g
 
 
-def tyre_age_curve(ages: np.ndarray, times: np.ndarray) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
-    """Centered 5-lap sliding median of lap time by integer tyre age, stopping where sample support ends."""
-    if len(ages) < 4:
-        return np.array([]), np.array([]), np.array([])
+def season_stint_segments(tlaps_s: pd.DataFrame, starters_s: pd.DataFrame, drv_strat_s: pd.DataFrame) -> pd.DataFrame:
+    """Reconstruct contiguous [start_lap, end_lap] tyre stints per starter in finishing order for one race."""
+    if tlaps_s.empty or starters_s.empty:
+        return pd.DataFrame()
+    race_laps = int(tlaps_s["lap"].max())
+    ds_lookup = drv_strat_s.set_index("driver")
+    rows = []
+    for r in starters_s.sort_values("position").itertuples():
+        drv = r.driver
+        status = str(r.status or "")
+        fin = bool(r.finished)
+        pos_lbl = f"P{int(r.position)}"
+        sub = tlaps_s[tlaps_s["driver"] == drv]
+        if sub.empty:
+            rows.append({
+                "driver": drv, "driver_name": r.driver_name, "team_clean": r.team_clean,
+                "position": int(r.position), "pos_lbl": pos_lbl, "finished": fin, "status": status,
+                "compound": "Out early", "start": 0.0, "end": 0.6, "laps": 0, "stops": 0,
+            })
+            continue
+        meta = ds_lookup.loc[drv]
+        pre_stop = int(meta["pre_stop"])
+        late_stop = int(meta["late_stop"])
+        stops_tot = int(meta["stops"])
+        st_list = [
+            (
+                str(g["compound"].iloc[0]),
+                int(g["lap"].min()),
+                int(g["lap"].max()),
+                float(g["tl_num"].iloc[0]) if pd.notna(g["tl_num"].iloc[0]) else np.nan,
+            )
+            for _, g in sub.groupby("stint")
+        ]
 
-    def _compute(min_near: int, min_win: int):
-        xs, ys, ns = [], [], []
-        for a in range(int(ages.min()), int(ages.max()) + 1):
+        segs: list[tuple[str, int, int]] = []
+        cur_start = 0
+        if pre_stop:
+            p0 = int(np.clip(round(float(meta["first_off"])), 1, max(st_list[0][1] - 1, 1)))
+            segs.append(("Unrecorded", 0, p0))
+            cur_start = p0
+
+        for idx, (comp, f_lap, l_lap, f_tl) in enumerate(st_list):
+            if idx + 1 < len(st_list):
+                _, nxt_f_lap, _, nxt_tl = st_list[idx + 1]
+                if pd.notna(nxt_tl) and (nxt_f_lap - nxt_tl) >= l_lap - 1:
+                    pit = int(np.clip(round(nxt_f_lap - nxt_tl), l_lap, nxt_f_lap - 1))
+                else:
+                    pit = max(l_lap, nxt_f_lap - 2)
+                segs.append((comp, cur_start, pit))
+                cur_start = pit
+            else:
+                if late_stop:
+                    segs.append((comp, cur_start, race_laps - 2))
+                    segs.append(("Unrecorded", race_laps - 2, race_laps))
+                elif status == "Finished":
+                    segs.append((comp, cur_start, race_laps))
+                elif status.startswith("+"):
+                    parts = status[1:].split()
+                    down = int(parts[0]) if parts and parts[0].isdigit() else 1
+                    segs.append((comp, cur_start, max(l_lap, race_laps - down)))
+                else:
+                    segs.append((comp, cur_start, l_lap))
+
+        for comp, a, b in segs:
+            if b > a:
+                rows.append({
+                    "driver": drv, "driver_name": r.driver_name, "team_clean": r.team_clean,
+                    "position": int(r.position), "pos_lbl": pos_lbl, "finished": fin, "status": status,
+                    "compound": comp, "start": float(a), "end": float(b), "laps": int(b - a), "stops": stops_tot,
+                })
+    return pd.DataFrame(rows)
+
+
+@st.cache_data
+def default_normal_dry_season(track: str) -> int | None:
+    """Pick the newest normal dry race at `track` (avoiding 2025's 2-stop rule, wet races, and short red-flag races)."""
+    tl = LAPS[LAPS.track == track]
+    if tl.empty:
+        return None
+    seasons_desc = sorted(tl["season"].unique().tolist(), reverse=True)
+    counts_by_yr = tl.groupby("season").size()
+    peak_laps = int(counts_by_yr.max())
+
+    for min_comps in (3, 2):
+        for yr in seasons_desc:
+            if (track, int(yr)) in RULE_2STOP_RACES:
+                continue
+            sub = tl[tl["season"] == yr]
+            if len(sub) < peak_laps * 0.68:
+                continue
+            wet_share = sub["compound"].isin(("Intermediate", "Wet")).mean()
+            if wet_share >= 0.05:
+                continue
+            dry_vc = sub.loc[sub["compound"].isin(("Soft", "Medium", "Hard")), "compound"].value_counts()
+            if int((dry_vc >= 35).sum()) >= min_comps:
+                return int(yr)
+
+    for yr in seasons_desc:
+        if (track, int(yr)) not in RULE_2STOP_RACES:
+            return int(yr)
+    return int(seasons_desc[0])
+
+
+def stint_wear_data(s_laps: pd.DataFrame):
+    """Correct lap times by RACE lap for fuel burn (never resetting on pit stops), then measure each lap
+    as time lost (s) against that stint's first 3 clean laps so every stint starts at 0."""
+    max_lap = max(int(s_laps["lap"].max()), 40)
+    fuel_rate = 3.15 / max_lap   # ~0.04–0.06 s/lap fuel penalty burned off per race lap
+    df = s_laps.sort_values(["driver", "lap"]).copy()
+    # Fuel correction uses race lap (`lap`), growing ~fuel_rate per race lap without resetting at pit stops
+    df["fc_time"] = df["lap_time"] + (df["lap"] - 1) * fuel_rate
+
+    stint_rows = []
+    for (_, _), grp in df.groupby(["driver", "stint"], sort=False):
+        if len(grp) < 4:
+            continue
+        base_3 = float(grp["fc_time"].iloc[:3].median())
+        tl0 = int(grp["tyre_life_int"].iloc[0])
+        g_out = grp.copy()
+        g_out["stint_age"] = g_out["tyre_life_int"] - tl0 + 1
+        g_out["time_lost"] = g_out["fc_time"] - base_3
+        stint_rows.append(g_out)
+
+    norm_df = pd.concat(stint_rows, ignore_index=True) if stint_rows else pd.DataFrame()
+    panel_comps = ["Soft", "Medium", "Hard"]
+    if not norm_df.empty:
+        for wc in ("Intermediate", "Wet"):
+            if norm_df.loc[norm_df["compound"] == wc, "driver"].nunique() >= 3:
+                panel_comps.append(wc)
+
+    curves: dict[str, dict] = {}
+    for c in panel_comps:
+        if norm_df.empty:
+            curves[c] = {"xs": np.array([]), "med": np.array([]), "q25": np.array([]),
+                         "q75": np.array([]), "cars": np.array([]), "laps": np.array([]), "slope10": np.nan}
+            continue
+        sub = norm_df[norm_df["compound"] == c]
+        if len(sub) < 4:
+            curves[c] = {"xs": np.array([]), "med": np.array([]), "q25": np.array([]),
+                         "q75": np.array([]), "cars": np.array([]), "laps": np.array([]), "slope10": np.nan}
+            continue
+        ages = sub["stint_age"].to_numpy(int)
+        vals = sub["time_lost"].to_numpy(float)
+        drvs_arr = sub["driver"].to_numpy(str)
+        pts = []
+        for a in range(1, int(ages.max()) + 1):
             near = np.abs(ages - a) <= 1
             win = np.abs(ages - a) <= 2
-            if near.sum() >= min_near and win.sum() >= min_win:
-                xs.append(a)
-                ys.append(float(np.median(times[win])))
-                ns.append(int(win.sum()))
-        return np.array(xs), np.array(ys), np.array(ns)
-
-    xs, ys, ns = _compute(min_near=2, min_win=3)
-    if len(xs) < 3:
-        xs, ys, ns = _compute(min_near=1, min_win=2)
-    return xs, ys, ns
+            n_cars = len(set(drvs_arr[near]))
+            # Strict cutoff: require >=3 distinct cars at this stint age
+            if n_cars >= 3 and win.sum() >= 4:
+                w = vals[win]
+                pts.append((a, float(np.median(w)), float(np.percentile(w, 25)),
+                            float(np.percentile(w, 75)), n_cars, int(win.sum())))
+        if pts:
+            xs = np.array([p[0] for p in pts], dtype=int)
+            med = np.array([p[1] for p in pts], dtype=float)
+            q25 = np.array([p[2] for p in pts], dtype=float)
+            q75 = np.array([p[3] for p in pts], dtype=float)
+            cars = np.array([p[4] for p in pts], dtype=int)
+            laps_n = np.array([p[5] for p in pts], dtype=int)
+            # Anchor start of summary curve cleanly at 0.0s
+            y0 = med[0]
+            med, q25, q75 = med - y0, q25 - y0, q75 - y0
+            slope10 = float(np.polyfit(xs, med, 1)[0] * 10.0) if len(xs) >= 5 else np.nan
+            curves[c] = {"xs": xs, "med": med, "q25": q25, "q75": q75,
+                         "cars": cars, "laps": laps_n, "slope10": slope10}
+        else:
+            curves[c] = {"xs": np.array([]), "med": np.array([]), "q25": np.array([]),
+                         "q75": np.array([]), "cars": np.array([]), "laps": np.array([]), "slope10": np.nan}
+    return norm_df, panel_comps, curves, fuel_rate
 
 
 # --------------------------------------------------------------------------- state
@@ -429,10 +680,10 @@ with h2:
 # set before its widget is drawn in a run).
 track = st.session_state.track
 nonce = st.session_state.nonce
-# seasons with lap timing for this circuit (FastF1 timing starts in 2018)
+# seasons with lap timing for this circuit (FastF1 timing starts in 2018); default to a normal dry race
 lap_seasons = sorted(LAPS.loc[LAPS.track == track, "season"].unique().tolist(), reverse=True) or [None]
 if st.session_state.season not in lap_seasons:
-    st.session_state.season = int(lap_seasons[0])
+    st.session_state.season = default_normal_dry_season(track) or int(lap_seasons[0])
 season = st.session_state.season
 
 driver_opts = RACE_DRIVERS[(RACE_DRIVERS.track == track) & (RACE_DRIVERS.season == season)].sort_values(
@@ -1096,581 +1347,1073 @@ else:
     if st.session_state.strat_team not in team_opts:
         st.session_state.strat_team = "All"
 
-    # Pre-check tyre compounds used in the selected season window before drawing the pill bar
     y0_pre, y1_pre = st.session_state.strat_years if s_min < s_max else (s_min, s_max)
     win_laps_pre = tlaps_all[tlaps_all["season"].between(y0_pre, y1_pre)]
     win_tyre_counts = win_laps_pre.loc[win_laps_pre["compound"] != "Unknown", "compound"].value_counts()
-    strat_tyre_opts = ["All"] + [c for c in COMPOUNDS if c in win_tyre_counts.index and c != "Unknown"]
+    strat_tyre_opts = ["All"] + [c for c in STRATEGY_COMPOUNDS if c in win_tyre_counts.index]
     if st.session_state.strat_tyre not in strat_tyre_opts:
         st.session_state.strat_tyre = "All"
 
-    with st.container(border=True, key="strategy_filters"):
-        sf1, sf2 = st.columns([1.15, 2.2], gap="large", vertical_alignment="center")
-        with sf1:
-            st.selectbox(
-                "Constructor (overlay)",
-                team_opts,
-                key="strat_team",
-                format_func=lambda t: "All constructors" if t == "All" else t,
-            )
-        with sf2:
-            if s_min < s_max:
-                st.slider(
-                    "Seasons included",
-                    min_value=s_min,
-                    max_value=s_max,
-                    key="strat_years",
+    with st.container(key="strategy_shell"):
+        # ---- Shared Pit Wall Filter & Selection Bar ----
+        with st.container(border=True, key="strategy_filters"):
+            sf1, sf2, sf3 = st.columns([1.25, 1.95, 1.45], gap="medium", vertical_alignment="center")
+            with sf1:
+                st.selectbox(
+                    "Constructor overlay",
+                    team_opts,
+                    key="strat_team",
+                    format_func=lambda t: "All constructors" if t == "All" else t,
                 )
-            else:
+            with sf2:
+                if s_min < s_max:
+                    st.slider(
+                        "Seasons included (multi-year charts)",
+                        min_value=s_min,
+                        max_value=s_max,
+                        key="strat_years",
+                    )
+                else:
+                    st.markdown(
+                        f"<div style='font-size:0.86rem'><b>Seasons included</b><br>"
+                        f"<span style='color:{PW_MUTED}'>{s_min} (only timed race at {track} so far)</span></div>",
+                        unsafe_allow_html=True,
+                    )
+            with sf3:
                 st.markdown(
-                    f"<div style='font-size:0.88rem;padding-top:0.2rem'><b>Seasons included</b><br>"
-                    f"<span style='color:{MUTED}'>{s_min} (only timed race at {track} so far)</span></div>",
+                    f"<div style='padding-top:0.15rem'>"
+                    f"<span class='pw-year-chip'>● Focused year: {season}</span>"
+                    f"<div style='font-size:0.76rem;color:{PW_MUTED};margin-top:4px;line-height:1.25'>"
+                    f"Controls <b>Tyre Wear</b> &amp; <b>Driver Stints</b> · click a year below to switch</div></div>",
                     unsafe_allow_html=True,
                 )
-        sf3, sf4 = st.columns([1, 6], vertical_alignment="center")
-        sf3.markdown("**Highlight tyre**")
-        with sf4:
-            st.segmented_control(
-                "Highlight tyre",
-                strat_tyre_opts,
-                key="strat_tyre",
-                required=True,
-                width="stretch",
-                label_visibility="collapsed",
-                format_func=lambda c: "Inter" if c == "Intermediate" else c,
+
+            tf1, tf2 = st.columns([1, 6], vertical_alignment="center")
+            tf1.markdown(f"<span style='font-size:0.9rem;font-weight:600;color:{PW_TEXT}'>Highlight tyre</span>",
+                         unsafe_allow_html=True)
+            with tf2:
+                st.segmented_control(
+                    "Highlight tyre",
+                    strat_tyre_opts,
+                    key="strat_tyre",
+                    required=True,
+                    width="stretch",
+                    label_visibility="collapsed",
+                    format_func=lambda c: "Inter" if c == "Intermediate" else c,
+                )
+
+            y_lo, y_hi = st.session_state.strat_years if s_min < s_max else (s_min, s_max)
+            strat_team = st.session_state.strat_team
+            strat_tyre = st.session_state.strat_tyre
+
+            win_laps = tlaps_all[tlaps_all["season"].between(y_lo, y_hi)]
+            win_strat = drv_strat_all[drv_strat_all["season"].between(y_lo, y_hi)]
+            win_starters = starters_all[starters_all["season"].between(y_lo, y_hi)]
+            win_seasons = sorted(win_laps["season"].unique().tolist())
+            cal_years = list(range(y_lo, y_hi + 1))
+            yr_span = f"{win_seasons[0]}" if len(win_seasons) == 1 else f"{win_seasons[0]}–{win_seasons[-1]}"
+
+            finishers_all = win_strat[win_strat["finished"] & (win_strat["strategy"] != "")]
+            has_2stop_rule = (track, 2025) in RULE_2STOP_RACES and (2025 in win_seasons)
+            has_std_seasons = any((track, y) not in RULE_2STOP_RACES for y in win_seasons)
+            split_2025 = has_2stop_rule and has_std_seasons
+
+            std_finishers = (
+                finishers_all[finishers_all["season"] != 2025] if split_2025 else finishers_all
+            )
+            rule25_finishers = finishers_all[finishers_all["season"] == 2025] if has_2stop_rule else pd.DataFrame()
+            team_std_fin = (
+                std_finishers[std_finishers["team_clean"] == strat_team]
+                if strat_team != "All" else pd.DataFrame()
+            )
+            team_all_fin = (
+                finishers_all[finishers_all["team_clean"] == strat_team]
+                if strat_team != "All" else pd.DataFrame()
             )
 
-        y_lo, y_hi = st.session_state.strat_years if s_min < s_max else (s_min, s_max)
-        strat_team = st.session_state.strat_team
-        strat_tyre = st.session_state.strat_tyre
+        # ---- Context-Rich Pit Wall KPIs ----
+        std_avg = float(std_finishers["stops"].mean()) if not std_finishers.empty else np.nan
+        r25_avg = float(rule25_finishers["stops"].mean()) if not rule25_finishers.empty else np.nan
+        team_std_avg = float(team_std_fin["stops"].mean()) if not team_std_fin.empty else np.nan
 
-        win_laps = tlaps_all[tlaps_all["season"].between(y_lo, y_hi)]
-        win_strat = drv_strat_all[drv_strat_all["season"].between(y_lo, y_hi)]
-        win_starters = starters_all[starters_all["season"].between(y_lo, y_hi)]
-        win_seasons = sorted(win_laps["season"].unique().tolist())
-        yr_span = f"{win_seasons[0]}" if len(win_seasons) == 1 else f"{win_seasons[0]}–{win_seasons[-1]}"
+        std_yrs = [y for y in win_seasons if not (split_2025 and y == 2025)]
+        std_lbl = f"{std_yrs[0]}" if len(std_yrs) == 1 else f"{std_yrs[0]}–{std_yrs[-1]}"
+        if split_2025 and 2025 not in (std_yrs[0], std_yrs[-1]):
+            std_lbl = f"{std_lbl} excl. '25"
 
-        finishers = win_strat[win_strat["finished"] & (win_strat["strategy"] != "")]
-        st.caption(
-            f"{len(win_seasons)} {'race' if len(win_seasons) == 1 else 'races'} ({yr_span}) · "
-            f"{len(finishers):,} classified finishers · {len(win_laps):,} clean laps"
-        )
-
-    # ---- Strategy KPIs ----
-    avg_stops = float(finishers["stops"].mean()) if not finishers.empty else np.nan
-    team_fin = finishers[finishers["team_clean"] == strat_team] if strat_team != "All" else pd.DataFrame()
-    team_avg_stops = float(team_fin["stops"].mean()) if not team_fin.empty else np.nan
-
-    known_laps = win_laps[win_laps["compound"] != "Unknown"]
-    if not known_laps.empty:
-        if strat_tyre != "All":
-            tyre_share = (known_laps["compound"] == strat_tyre).mean()
-            kpi_tyre_lbl = f"{strat_tyre} lap share"
-            kpi_tyre_val = f"{tyre_share:.0%}"
+        if pd.isna(std_avg):
+            kpi1_val, kpi1_sub = "–", "No classified finishes"
+        elif strat_team != "All" and pd.notna(team_std_avg):
+            kpi1_val = f"{team_std_avg:.2f} stops"
+            kpi1_sub = f"{strat_team} vs {std_avg:.2f} field ({std_lbl})"
+            if split_2025 and pd.notna(r25_avg):
+                kpi1_sub += f" · {r25_avg:.1f} in '25 rule"
         else:
-            vc = known_laps["compound"].value_counts()
-            top_comp = str(vc.index[0])
-            kpi_tyre_lbl = "Most-used tyre"
-            kpi_tyre_val = f"{top_comp} ({vc.iloc[0] / len(known_laps):.0%})"
-    else:
-        kpi_tyre_lbl, kpi_tyre_val = "Most-used tyre", "–"
+            kpi1_val = f"{std_avg:.2f} stops"
+            if split_2025 and pd.notna(r25_avg):
+                kpi1_sub = f"Std rules ({std_lbl}) vs {r25_avg:.2f} under 2025 2-stop rule"
+            elif has_2stop_rule and not has_std_seasons:
+                kpi1_sub = "2025 mandatory 2-stop rule (≥3 tyre sets)"
+            else:
+                kpi1_sub = f"Across {len(std_finishers)} finishers ({yr_span})"
 
-    stint_lengths = (
-        win_laps.groupby(["season", "driver", "stint"]).size()
-        if not win_laps.empty else pd.Series(dtype=float)
-    )
-    med_stint = float(stint_lengths.median()) if not stint_lengths.empty else np.nan
+        known_laps = win_laps[win_laps["compound"] != "Unknown"]
+        team_known_laps = known_laps[known_laps["team_clean"] == strat_team] if strat_team != "All" else pd.DataFrame()
+        if not known_laps.empty:
+            if strat_tyre != "All":
+                f_share = (known_laps["compound"] == strat_tyre).mean()
+                kpi2_lbl = f"{strat_tyre} tyre usage"
+                if strat_team != "All" and not team_known_laps.empty:
+                    t_share = (team_known_laps["compound"] == strat_tyre).mean()
+                    kpi2_val = f"{t_share:.0%} of laps"
+                    kpi2_sub = f"{strat_team} vs {f_share:.0%} field ({yr_span})"
+                else:
+                    kpi2_val = f"{f_share:.0%} of laps"
+                    kpi2_sub = f"Weekend S/M/H normalized ({yr_span})"
+            else:
+                pool_k = team_known_laps if (strat_team != "All" and not team_known_laps.empty) else known_laps
+                vc = pool_k["compound"].value_counts()
+                top_c = str(vc.index[0])
+                kpi2_lbl = "Most-used tyre" if strat_team == "All" else f"Top tyre ({strat_team})"
+                kpi2_val = f"{top_c} · {vc.iloc[0] / len(pool_k):.0%}"
+                kpi2_sub = f"Share of clean race laps ({yr_span})"
+        else:
+            kpi2_lbl, kpi2_val, kpi2_sub = "Most-used tyre", "–", "No tyre compound data"
 
-    n_starters = len(win_starters)
-    n_dnf = int((~win_starters["finished"]).sum()) if n_starters else 0
-    n_crash = int(win_starters["crash"].sum()) if n_starters else 0
-    dnf_rate = n_dnf / n_starters if n_starters else np.nan
+        stint_lens = (
+            win_laps.groupby(["season", "driver", "stint"]).size()
+            if not win_laps.empty else pd.Series(dtype=float)
+        )
+        med_stint = float(stint_lens.median()) if not stint_lens.empty else np.nan
+        kpi3_val = "–" if pd.isna(med_stint) else f"{int(round(med_stint))} laps"
+        if strat_team != "All" and not team_known_laps.empty:
+            t_lens = team_known_laps.groupby(["season", "driver", "stint"]).size()
+            kpi3_sub = f"{strat_team}: {int(round(float(t_lens.median())))} laps vs {kpi3_val} field"
+        else:
+            kpi3_sub = f"Median clean laps per stint ({yr_span})"
 
-    sk1, sk2, sk3, sk4 = st.columns(4)
-    sk1.metric(
-        "Avg pit stops" if strat_team == "All" else f"Avg stops ({strat_team} vs field)",
-        "–" if pd.isna(avg_stops) else (
-            f"{avg_stops:.2f}" if strat_team == "All" or pd.isna(team_avg_stops)
-            else f"{team_avg_stops:.2f} vs {avg_stops:.2f}"
-        ),
-    )
-    sk2.metric(kpi_tyre_lbl, kpi_tyre_val)
-    sk3.metric("Median clean stint", "–" if pd.isna(med_stint) else f"{int(round(med_stint))} laps")
-    sk4.metric(
-        "DNF rate (incidents)",
-        "–" if pd.isna(dnf_rate) else f"{dnf_rate:.0%} ({n_crash} {'crash' if n_crash == 1 else 'crashes'})",
-    )
+        n_starters = len(win_starters)
+        n_dnf = int((~win_starters["finished"]).sum()) if n_starters else 0
+        n_crash = int(win_starters["crash"].sum()) if n_starters else 0
+        dnf_rate = n_dnf / n_starters if n_starters else np.nan
+        kpi4_val = "–" if pd.isna(dnf_rate) else f"{dnf_rate:.0%} of starters retired"
+        kpi4_sub = (
+            f"{n_dnf} retired of {n_starters} starters · {n_crash} {'crash' if n_crash == 1 else 'crashes'}"
+            if n_starters else "No starters in range"
+        )
 
-    # ---- Row 1: Pit-stop distribution + Avg pit stops & retirements over time ----
-    st_r1_left, st_r1_right = st.columns(2, gap="large")
+        k_cols = st.columns(4, gap="small")
+        for col_k, (lbl_k, val_k, sub_k) in zip(
+            k_cols,
+            [
+                ("Avg pit stops", kpi1_val, kpi1_sub),
+                (kpi2_lbl, kpi2_val, kpi2_sub),
+                ("Median stint length", kpi3_val, kpi3_sub),
+                ("Retirements & crashes", kpi4_val, kpi4_sub),
+            ],
+        ):
+            col_k.markdown(
+                f"<div class='pw-kpi'><div class='pw-kpi-lbl'>{lbl_k}</div>"
+                f"<div class='pw-kpi-val'>{val_k}</div>"
+                f"<div class='pw-kpi-sub'>{sub_k}</div></div>",
+                unsafe_allow_html=True,
+            )
 
-    with st_r1_left:
-        st.markdown(f"**Pit-stop distribution · {yr_span}**")
-        stop_labels = ["0", "1", "2", "3", "4+"]
-        fig_stops = go.Figure()
-        if not finishers.empty:
-            clamped = finishers["stops"].clip(0, 4)
-            f_counts = np.array([(clamped == b).sum() for b in range(5)], dtype=int)
-            f_pct = f_counts / len(finishers) * 100.0
-            fig_stops.add_trace(go.Bar(
-                x=stop_labels,
-                y=f_pct,
-                name="Circuit (all finishers)",
-                marker_color="#9ec5f4",
-                width=0.62,
-                customdata=f_counts,
-                hovertemplate="<b>%{x} pit stops</b><br>Circuit: %{y:.1f}% (%{customdata} finishers)<extra></extra>",
-            ))
-            y_stop_max = float(f_pct.max())
+        st.markdown("<div style='height:0.65rem'></div>", unsafe_allow_html=True)
 
-            if strat_team != "All" and not team_fin.empty:
-                t_clamped = team_fin["stops"].clip(0, 4)
-                t_counts = np.array([(t_clamped == b).sum() for b in range(5)], dtype=int)
-                t_pct = t_counts / len(team_fin) * 100.0
-                fig_stops.add_trace(go.Scatter(
+        # ---- Row 1: Pit-stop distribution (std rules + 2025 split) | Stacked season stops & DNFs ----
+        st_r1_left, st_r1_right = st.columns(2, gap="large")
+
+        with st_r1_left:
+            dist_sub_lbl = f"{std_lbl} std rules" if split_2025 else yr_span
+            st.markdown(
+                f"<div style='font-weight:700;font-size:1.02rem;color:{PW_TEXT}'>"
+                f"Pit-stop distribution · {dist_sub_lbl}</div>",
+                unsafe_allow_html=True,
+            )
+            stop_labels = ["0", "1", "2", "3+"] + (["2025 (2-stop)"] if split_2025 else [])
+            fig_stops = go.Figure()
+            if not std_finishers.empty:
+                clamped = std_finishers["stops"].clip(0, 3)
+                f_counts = [int((clamped == b).sum()) for b in range(4)]
+                f_pct = [c / len(std_finishers) * 100.0 for c in f_counts]
+                bar_fills = [PW_FIELD_BAR] * 4
+                hover_scopes = [f"Standard rules ({std_lbl})"] * 4
+
+                if split_2025 and not rule25_finishers.empty:
+                    r25_two_plus = int((rule25_finishers["stops"] >= 2).sum())
+                    f_counts.append(r25_two_plus)
+                    f_pct.append(r25_two_plus / len(rule25_finishers) * 100.0)
+                    bar_fills.append("rgba(251, 191, 36, 0.50)")
+                    hover_scopes.append("2025 mandatory 2-stop rule (≥2 stops)")
+
+                fig_stops.add_trace(go.Bar(
                     x=stop_labels,
-                    y=t_pct,
-                    mode="lines+markers",
-                    name=strat_team,
-                    line=dict(color=TEAM_COLOR, width=2.5),
-                    marker=dict(symbol="diamond", size=9, color=TEAM_COLOR),
-                    customdata=np.stack([t_counts, f_pct], axis=1),
+                    y=f_pct,
+                    name="Field",
+                    marker=dict(color=bar_fills, line=dict(width=0)),
+                    width=0.58,
+                    customdata=np.stack([f_counts, hover_scopes], axis=1),
                     hovertemplate=(
-                        f"<b>{strat_team} · %{{x}} stops</b><br>"
-                        "%{y:.1f}% (%{customdata[0]} finishes)<br>"
-                        "Circuit avg: %{customdata[1]:.1f}%<extra></extra>"
+                        "<b>%{x} stops</b> · %{customdata[1]}<br>"
+                        "Field: %{y:.1f}% (%{customdata[0]} finishers)<extra></extra>"
                     ),
                 ))
-                y_stop_max = max(y_stop_max, float(t_pct.max()))
+                y_stop_max = max(f_pct) if f_pct else 10.0
 
-            for d in drvs:
-                d_fin = finishers[finishers["driver"] == d]
-                if d_fin.empty:
-                    continue
-                d_clamped = d_fin["stops"].clip(0, 4)
-                d_counts = np.array([(d_clamped == b).sum() for b in range(5)], dtype=int)
-                d_pct = d_counts / len(d_fin) * 100.0
-                fig_stops.add_trace(go.Scatter(
-                    x=stop_labels,
-                    y=d_pct,
-                    mode="lines+markers",
-                    name=names.get(d, d),
-                    line=dict(color=drv_color[d], width=2, dash="dot"),
-                    marker=dict(symbol="circle", size=8, color=drv_color[d]),
-                    customdata=d_counts,
-                    hovertemplate=(
-                        f"<b>{names.get(d, d)} · %{{x}} stops</b><br>"
-                        f"%{{y:.1f}}% (%{{customdata}} of {len(d_fin)} finishes here)<extra></extra>"
-                    ),
-                ))
-                y_stop_max = max(y_stop_max, float(d_pct.max()))
-
-            fig_stops.update_yaxes(range=[0, max(y_stop_max * 1.15, 10)])
-
-        fig_stops.update_xaxes(title_text="Number of pit stops →", type="category")
-        fig_stops.update_yaxes(title_text="% of finishers", ticksuffix="%")
-        fig_stops.update_layout(
-            height=360,
-            margin=dict(l=8, r=8, t=8, b=8),
-            dragmode=False,
-            legend=dict(orientation="h", yanchor="bottom", y=1.0, x=0),
-            paper_bgcolor="rgba(0,0,0,0)",
-            plot_bgcolor="rgba(0,0,0,0)",
-        )
-        st.plotly_chart(fig_stops, key="strat_stops_dist", width="stretch", config={"displayModeBar": False})
-
-        if strat_team != "All" and team_fin.empty:
-            st.caption(f"No classified finishes for {strat_team} at {track} in {yr_span}.")
-        strat_pool = team_fin if (strat_team != "All" and not team_fin.empty) else finishers
-        valid_seq = strat_pool.loc[strat_pool["strategy"] != "", "strategy"]
-        if not valid_seq.empty:
-            top_seq = valid_seq.value_counts().head(3)
-            scope_lbl = strat_team if (strat_team != "All" and not team_fin.empty) else "Circuit"
-            st.caption(
-                f"Top compound sequences ({scope_lbl}, {yr_span}): "
-                + " · ".join(f"{seq} ({cnt / len(valid_seq):.0%})" for seq, cnt in top_seq.items())
-            )
-        if drvs:
-            s_cur = win_strat[win_strat["season"] == season].set_index("driver")
-            drv_notes = []
-            for d in drvs:
-                if d in s_cur.index:
-                    r = s_cur.loc[d]
-                    seq_txt = r.strategy or "unknown tyres"
-                    drv_notes.append(
-                        f"<span style='color:{drv_color[d]}'>●</span> <b>{names.get(d, d)}</b> "
-                        f"({season}): {int(r.stops)} {'stop' if int(r.stops) == 1 else 'stops'} ({seq_txt})"
-                    )
-            if drv_notes:
-                st.markdown("<span style='font-size:0.88em'>" + " &nbsp;·&nbsp; ".join(drv_notes) + "</span>",
-                            unsafe_allow_html=True)
-
-    with st_r1_right:
-        strat_yr_key = f"strat_yr_{st.session_state.get('strat_yr_nonce', 0)}"
-
-        def on_strat_year_click() -> None:
-            pts = st.session_state.get(strat_yr_key, {}).get("selection", {}).get("points", [])
-            if not pts or "customdata" not in pts[0]:
-                return
-            cd = pts[0]["customdata"]
-            yr = int(cd[0] if isinstance(cd, (list, tuple, np.ndarray)) else cd)
-            if yr in lap_seasons:
-                st.session_state.season = yr
-            st.session_state.strat_yr_nonce = st.session_state.get("strat_yr_nonce", 0) + 1
-
-        st.markdown(
-            f"**Avg pit stops & retirements by season**  "
-            f"<span style='color:{MUTED}'>click a year to focus</span>",
-            unsafe_allow_html=True,
-        )
-        fig_yr = go.Figure()
-        if win_seasons:
-            x_strs = [str(y) for y in win_seasons]
-            x_ticks = [
-                f"<span style='color:{F1_RED}'><b>{y}</b></span>" if y == season else str(y)
-                for y in win_seasons
-            ]
-            by_yr_fin = finishers.groupby("season")["stops"].agg(["mean", "size"]).reindex(win_seasons)
-            by_yr_dnf = (
-                win_starters.assign(dnf=~win_starters["finished"])
-                .groupby("season")[["dnf", "crash"]]
-                .sum()
-                .reindex(win_seasons, fill_value=0)
-            )
-            dnf_vals = by_yr_dnf["dnf"].astype(int).to_numpy()
-            crash_vals = by_yr_dnf["crash"].astype(int).to_numpy()
-            mean_stops = by_yr_fin["mean"].to_numpy(float)
-            fin_counts = by_yr_fin["size"].fillna(0).astype(int).to_numpy()
-
-            # Subtle background bars for race DNFs on secondary axis (hover skipped so clicks hit the year line)
-            fig_yr.add_trace(go.Bar(
-                x=x_strs,
-                y=dnf_vals,
-                yaxis="y2",
-                name="Retirements (DNF)",
-                marker_color="rgba(217, 58, 43, 0.16)",
-                width=0.52,
-                hoverinfo="skip",
-            ))
-
-            pt_sizes = [11 if y == season else 7 for y in win_seasons]
-            pt_lines = [F1_RED if y == season else BLUE for y in win_seasons]
-            fig_yr.add_trace(go.Scatter(
-                x=x_strs,
-                y=mean_stops,
-                mode="lines+markers",
-                name="Circuit avg stops",
-                line=dict(color=BLUE, width=2.5),
-                marker=dict(size=pt_sizes, color=BLUE, line=dict(color=pt_lines, width=2)),
-                customdata=np.stack([win_seasons, fin_counts, dnf_vals, crash_vals], axis=1),
-                hovertemplate=(
-                    "<b>%{x}</b><br>Avg pit stops: %{y:.2f} (%{customdata[1]} finishers)<br>"
-                    "Retirements: %{customdata[2]} (%{customdata[3]} crashes)<br>"
-                    "Click to focus %{x}<extra></extra>"
-                ),
-            ))
-
-            if strat_team != "All" and not team_fin.empty:
-                t_yr = team_fin.groupby("season")["stops"].agg(["mean", "size"]).reindex(win_seasons)
-                keep_t = t_yr["mean"].notna()
-                if keep_t.any():
-                    ts_y = [y for y, k in zip(win_seasons, keep_t) if k]
-                    fig_yr.add_trace(go.Scatter(
-                        x=[str(y) for y in ts_y],
-                        y=t_yr.loc[keep_t, "mean"].to_numpy(float),
-                        mode="lines+markers",
-                        name=f"{strat_team} avg",
-                        line=dict(color=TEAM_COLOR, width=2.2),
-                        marker=dict(symbol="diamond", size=8, color=TEAM_COLOR),
-                        customdata=np.stack([ts_y, t_yr.loc[keep_t, "size"].astype(int).to_numpy()], axis=1),
+                # Constructor overlay: bright teal outlined bars directly over the field's bars
+                if strat_team != "All" and not team_std_fin.empty:
+                    t_clamped = team_std_fin["stops"].clip(0, 3)
+                    t_counts = [int((t_clamped == b).sum()) for b in range(4)]
+                    t_pct = [c / len(team_std_fin) * 100.0 for c in t_counts]
+                    if split_2025:
+                        t_r25 = rule25_finishers[rule25_finishers["team_clean"] == strat_team]
+                        if not t_r25.empty:
+                            c25 = int((t_r25["stops"] >= 2).sum())
+                            t_counts.append(c25)
+                            t_pct.append(c25 / len(t_r25) * 100.0)
+                        else:
+                            t_counts.append(0)
+                            t_pct.append(0.0)
+                    fig_stops.add_trace(go.Bar(
+                        x=stop_labels,
+                        y=t_pct,
+                        name=f"{strat_team} (outlined)",
+                        marker=dict(
+                            color="rgba(45, 212, 191, 0.22)",
+                            line=dict(color=TEAM_COLOR, width=2.6),
+                        ),
+                        width=0.58,
+                        customdata=np.stack([t_counts, f_pct], axis=1),
                         hovertemplate=(
-                            f"<b>{strat_team} · %{{x}}</b><br>"
-                            "Avg pit stops: %{y:.2f} (%{customdata[1]} finished)<br>"
-                            "Click to focus %{x}<extra></extra>"
+                            f"<b>{strat_team} · %{{x}} stops</b><br>"
+                            "%{y:.1f}% (%{customdata[0]} finishes) vs %{customdata[1]:.1f}% field<extra></extra>"
                         ),
                     ))
+                    y_stop_max = max(y_stop_max, max(t_pct))
 
-            for d in drvs:
-                d_yr = finishers[finishers["driver"] == d].set_index("season")
-                d_seasons = [y for y in win_seasons if y in d_yr.index]
-                if not d_seasons:
-                    continue
-                fig_yr.add_trace(go.Scatter(
-                    x=[str(y) for y in d_seasons],
-                    y=[float(d_yr.at[y, "stops"]) for y in d_seasons],
-                    mode="lines+markers",
-                    name=names.get(d, d),
-                    line=dict(color=drv_color[d], width=2, dash="dot"),
-                    marker=dict(size=8, color=drv_color[d]),
-                    customdata=[[y] for y in d_seasons],
-                    hovertemplate=f"<b>{names.get(d, d)} · %{{x}}</b><br>Pit stops: %{{y:.0f}}<extra></extra>",
-                ))
+                for d in drvs:
+                    d_fin = std_finishers[std_finishers["driver"] == d]
+                    if d_fin.empty:
+                        continue
+                    d_clamped = d_fin["stops"].clip(0, 3)
+                    d_counts = [int((d_clamped == b).sum()) for b in range(4)]
+                    d_pct = [c / len(d_fin) * 100.0 for c in d_counts]
+                    fig_stops.add_trace(go.Scatter(
+                        x=stop_labels[:4],
+                        y=d_pct,
+                        mode="lines+markers",
+                        name=names.get(d, d),
+                        line=dict(color=drv_color[d], width=2.2, dash="dot"),
+                        marker=dict(symbol="circle", size=8, color=drv_color[d],
+                                    line=dict(color="#ffffff", width=1)),
+                        customdata=d_counts,
+                        hovertemplate=(
+                            f"<b>{names.get(d, d)} · %{{x}} stops</b><br>"
+                            f"%{{y:.1f}}% (%{{customdata}} of {len(d_fin)} std-rule finishes)<extra></extra>"
+                        ),
+                    ))
+                    y_stop_max = max(y_stop_max, max(d_pct))
 
-            max_stops_y = float(np.nanmax(mean_stops)) if np.isfinite(mean_stops).any() else 2.0
-            for tr in fig_yr.data:
-                if getattr(tr, "yaxis", "y") != "y2" and tr.y is not None and len(tr.y):
-                    arr = np.asarray(tr.y, dtype=float)
-                    if np.isfinite(arr).any():
-                        max_stops_y = max(max_stops_y, float(np.nanmax(arr)))
-            max_dnf_y = max(int(dnf_vals.max()) * 2.2, 6)   # keep DNF bars tucked into the lower half
+                if split_2025:
+                    fig_stops.add_vline(x=3.5, line=dict(color=PW_MUTED, width=1.2, dash="dash"))
+                fig_stops.update_yaxes(range=[0, max(y_stop_max * 1.18, 15)])
 
-            fig_yr.update_layout(
-                height=360,
-                margin=dict(l=8, r=8, t=8, b=8),
+            fig_stops.update_layout(
+                height=390,
+                barmode="overlay",
+                margin=dict(l=8, r=8, t=28, b=8),
                 dragmode=False,
-                clickmode="event+select",
-                legend=dict(orientation="h", yanchor="bottom", y=1.0, x=0),
-                paper_bgcolor="rgba(0,0,0,0)",
-                plot_bgcolor="rgba(0,0,0,0)",
+                font=dict(color=PW_TEXT),
+                legend=dict(orientation="h", yanchor="bottom", y=1.02, x=0, font=dict(color=PW_TEXT, size=11)),
+                paper_bgcolor=PW_PLOT,
+                plot_bgcolor=PW_PLOT,
                 xaxis=dict(
-                    title_text="Season →",
+                    title=dict(text="Pit stops per finisher →", font=dict(color=PW_MUTED, size=12)),
                     type="category",
-                    tickmode="array",
-                    tickvals=x_strs,
-                    ticktext=x_ticks,
+                    tickfont=dict(color=PW_TEXT, size=11),
+                    showgrid=False,
                 ),
                 yaxis=dict(
-                    title_text="Avg pit stops",
-                    range=[0, max(max_stops_y * 1.22, 2.2)],
-                ),
-                yaxis2=dict(
-                    title=dict(text="DNFs", font=dict(color=MUTED, size=11)),
-                    overlaying="y",
-                    side="right",
-                    range=[0, max_dnf_y],
-                    showgrid=False,
-                    tickfont=dict(color=MUTED, size=10),
+                    title=dict(text="% of finishers", font=dict(color=PW_MUTED, size=12)),
+                    ticksuffix="%",
+                    tickfont=dict(color=PW_MUTED, size=11),
+                    gridcolor=PW_GRID,
+                    zerolinecolor=PW_GRID,
                 ),
             )
-        st.plotly_chart(
-            fig_yr,
-            key=strat_yr_key,
-            on_select=on_strat_year_click,
-            selection_mode="points",
-            width="stretch",
-            config={"displayModeBar": False},
-        )
-        st.caption("Shaded bars show non-finishers (DNFs) each year — red flags and safety cars often reshape pit counts.")
+            st.plotly_chart(fig_stops, key="strat_stops_dist", width="stretch", config={"displayModeBar": False})
+            if split_2025:
+                st.markdown(
+                    f"<div style='font-size:0.8rem;color:{PW_MUTED}'>2025 mandated ≥2 stops (3 tyre sets) and is "
+                    "separated on the right so the 0–3+ bars compare standard-rule seasons only.</div>",
+                    unsafe_allow_html=True,
+                )
+            elif strat_team != "All" and team_std_fin.empty:
+                st.markdown(
+                    f"<div style='font-size:0.8rem;color:{PW_MUTED}'>No classified finishes for {strat_team} "
+                    f"at {track} in {yr_span}.</div>",
+                    unsafe_allow_html=True,
+                )
 
-    # ---- Row 2: Tyre composition over time + Tyre pace by tyre age ----
-    st_r2_left, st_r2_right = st.columns(2, gap="large")
+        with st_r1_right:
+            strat_yr_key = f"strat_yr_{st.session_state.get('strat_yr_nonce', 0)}"
 
-    with st_r2_left:
-        tyre_comp_key = f"tyre_comp_{st.session_state.get('tyre_comp_nonce', 0)}"
+            def on_strat_year_click() -> None:
+                pts = st.session_state.get(strat_yr_key, {}).get("selection", {}).get("points", [])
+                if not pts or "customdata" not in pts[0]:
+                    return
+                cd = pts[0]["customdata"]
+                yr = int(cd[0] if isinstance(cd, (list, tuple, np.ndarray)) else cd)
+                if yr in lap_seasons:
+                    st.session_state.season = yr
+                st.session_state.strat_yr_nonce = st.session_state.get("strat_yr_nonce", 0) + 1
 
-        def on_tyre_comp_click() -> None:
-            pts = st.session_state.get(tyre_comp_key, {}).get("selection", {}).get("points", [])
-            if not pts or "customdata" not in pts[0]:
-                return
-            cd = pts[0]["customdata"]
-            comp = str(cd[0] if isinstance(cd, (list, tuple, np.ndarray)) else cd)
-            if comp in strat_tyre_opts:
-                st.session_state.strat_tyre = "All" if st.session_state.strat_tyre == comp else comp
-            st.session_state.tyre_comp_nonce = st.session_state.get("tyre_comp_nonce", 0) + 1
+            st.markdown(
+                f"<div style='font-weight:700;font-size:1.02rem;color:{PW_TEXT}'>"
+                f"Stops &amp; retirements by season "
+                f"<span style='font-weight:400;font-size:0.85rem;color:{PW_MUTED}'>· click a year to focus</span></div>",
+                unsafe_allow_html=True,
+            )
+            fig_yr = make_subplots(
+                rows=2, cols=1, shared_xaxes=True,
+                row_heights=[0.63, 0.37], vertical_spacing=0.09,
+            )
+            if cal_years:
+                by_yr_fin = finishers_all.groupby("season")["stops"].agg(["mean", "size"]).reindex(cal_years)
+                by_yr_dnf = (
+                    win_starters.assign(dnf=~win_starters["finished"])
+                    .groupby("season")[["dnf", "crash"]]
+                    .sum()
+                    .reindex(cal_years)
+                )
+                # Keep NaN on unheld seasons (e.g. 2020) so lines break cleanly across missing years
+                has_race = [y in win_seasons for y in cal_years]
+                mean_stops = [float(by_yr_fin.at[y, "mean"]) if y in win_seasons else np.nan for y in cal_years]
+                fin_counts = [int(by_yr_fin.at[y, "size"]) if y in win_seasons and pd.notna(by_yr_fin.at[y, "size"]) else 0 for y in cal_years]
+                dnf_vals = [float(by_yr_dnf.at[y, "dnf"]) if y in win_seasons and pd.notna(by_yr_dnf.at[y, "dnf"]) else np.nan for y in cal_years]
+                crash_vals = [int(by_yr_dnf.at[y, "crash"]) if y in win_seasons and pd.notna(by_yr_dnf.at[y, "crash"]) else 0 for y in cal_years]
 
-        comp_scope = win_laps if strat_team == "All" else win_laps[win_laps["team_clean"] == strat_team]
-        comp_scope = comp_scope[comp_scope["compound"] != "Unknown"]
-        comp_title_scope = "" if strat_team == "All" else f" · {strat_team}"
-        st.markdown(
-            f"**Tyre composition over time{comp_title_scope}**  "
-            f"<span style='color:{MUTED}'>click a tyre to highlight</span>",
-            unsafe_allow_html=True,
-        )
-        fig_comp = go.Figure()
-        if not comp_scope.empty:
-            comp_seasons = sorted(comp_scope["season"].unique().tolist())
-            cx_strs = [str(y) for y in comp_seasons]
-            cx_ticks = [
-                f"<span style='color:{F1_RED}'><b>{y}</b></span>" if y == season else str(y)
-                for y in comp_seasons
-            ]
-            ct = comp_scope.groupby(["season", "compound"]).size().unstack(fill_value=0).reindex(comp_seasons, fill_value=0)
-            row_totals = ct.sum(axis=1).replace(0, 1)
-            used_comps = [c for c in COMPOUNDS if c in ct.columns and ct[c].sum() > 0]
-            for c in used_comps:
-                counts_c = ct[c].to_numpy(int)
-                pcts_c = (ct[c] / row_totals * 100.0).to_numpy(float)
-                active_c = strat_tyre in ("All", c)
-                fig_comp.add_trace(go.Bar(
-                    x=cx_strs,
-                    y=pcts_c,
-                    name="Inter" if c == "Intermediate" else c,
-                    marker=dict(
-                        color=TYRE_COLORS.get(c, MUTED),
-                        line=dict(color="rgba(14,17,23,0.35)", width=0.8),
+                pt_sizes = [11 if y == season else 7.5 for y in cal_years]
+                pt_fills = [PW_SELECT if y == season else PW_FIELD_BAR for y in cal_years]
+                pt_borders = ["#ffffff" if y == season else PW_FIELD_BAR for y in cal_years]
+                pt_bwidths = [2.5 if y == season else 1.0 for y in cal_years]
+
+                fig_yr.add_trace(
+                    go.Scatter(
+                        x=cal_years,
+                        y=mean_stops,
+                        mode="lines+markers",
+                        connectgaps=False,
+                        name="Field avg stops",
+                        line=dict(color=PW_FIELD_BAR, width=2.6),
+                        marker=dict(size=pt_sizes, color=pt_fills, line=dict(color=pt_borders, width=pt_bwidths)),
+                        customdata=np.stack([cal_years, fin_counts, crash_vals], axis=1),
+                        hovertemplate=(
+                            "<b>%{x}</b><br>Avg pit stops: %{y:.2f} (%{customdata[1]} finishers)<br>"
+                            "Click to focus %{x}<extra></extra>"
+                        ),
                     ),
-                    opacity=1.0 if active_c else 0.28,
-                    customdata=np.stack([[c] * len(comp_seasons), counts_c], axis=1),
-                    hovertemplate=(
-                        f"<b>{c} · %{{x}}</b><br>"
-                        "%{y:.1f}% of clean laps (%{customdata[1]} laps)<br>"
-                        "Click to highlight<extra></extra>"
+                    row=1, col=1,
+                )
+
+                # Constructor second line on top subplot + outlined DNF bars on bottom subplot
+                if strat_team != "All" and not team_all_fin.empty:
+                    t_yr = team_all_fin.groupby("season")["stops"].agg(["mean", "size"]).reindex(cal_years)
+                    t_means = [float(t_yr.at[y, "mean"]) if pd.notna(t_yr.at[y, "mean"]) else np.nan for y in cal_years]
+                    t_cnts = [int(t_yr.at[y, "size"]) if pd.notna(t_yr.at[y, "size"]) else 0 for y in cal_years]
+                    fig_yr.add_trace(
+                        go.Scatter(
+                            x=cal_years,
+                            y=t_means,
+                            mode="lines+markers",
+                            connectgaps=False,
+                            name=f"{strat_team} stops",
+                            line=dict(color=TEAM_COLOR, width=2.6),
+                            marker=dict(symbol="diamond", size=8.5, color=TEAM_COLOR,
+                                        line=dict(color="#ffffff", width=1)),
+                            customdata=np.stack([cal_years, t_cnts], axis=1),
+                            hovertemplate=(
+                                f"<b>{strat_team} · %{{x}}</b><br>"
+                                "Avg pit stops: %{y:.2f} (%{customdata[1]} finished)<br>"
+                                "Click to focus %{x}<extra></extra>"
+                            ),
+                        ),
+                        row=1, col=1,
+                    )
+
+                for d in drvs:
+                    d_yr = finishers_all[finishers_all["driver"] == d].set_index("season")
+                    if d_yr.empty:
+                        continue
+                    d_vals = [float(d_yr.at[y, "stops"]) if y in d_yr.index else np.nan for y in cal_years]
+                    fig_yr.add_trace(
+                        go.Scatter(
+                            x=cal_years,
+                            y=d_vals,
+                            mode="lines+markers",
+                            connectgaps=False,
+                            name=names.get(d, d),
+                            line=dict(color=drv_color[d], width=2, dash="dot"),
+                            marker=dict(size=7.5, color=drv_color[d]),
+                            customdata=[[y] for y in cal_years],
+                            hovertemplate=f"<b>{names.get(d, d)} · %{{x}}</b><br>Pit stops: %{{y:.0f}}<extra></extra>",
+                        ),
+                        row=1, col=1,
+                    )
+
+                # Bottom subplot: Retirements (DNFs) on matching calendar axis
+                dnf_fills = [
+                    "rgba(251, 191, 36, 0.55)" if y == season else "rgba(148, 163, 184, 0.48)"
+                    for y in cal_years
+                ]
+                dnf_lines = ["#ffffff" if y == season else "rgba(148, 163, 184, 0.75)" for y in cal_years]
+                dnf_lwidths = [2.0 if y == season else 1.0 for y in cal_years]
+                fig_yr.add_trace(
+                    go.Bar(
+                        x=cal_years,
+                        y=dnf_vals,
+                        name="DNFs",
+                        showlegend=False,
+                        marker=dict(color=dnf_fills, line=dict(color=dnf_lines, width=dnf_lwidths)),
+                        width=0.58,
+                        customdata=np.stack([cal_years, crash_vals], axis=1),
+                        hovertemplate=(
+                            "<b>%{x} retirements</b><br>%{y:.0f} DNFs (%{customdata[1]} crashes)<br>"
+                            "Click to focus %{x}<extra></extra>"
+                        ),
                     ),
-                ))
-            fig_comp.update_layout(
-                height=380,
-                margin=dict(l=8, r=8, t=8, b=8),
-                barmode="stack",
-                dragmode=False,
-                clickmode="event+select",
-                legend=dict(orientation="h", yanchor="bottom", y=1.0, x=0),
-                paper_bgcolor="rgba(0,0,0,0)",
-                plot_bgcolor="rgba(0,0,0,0)",
-                xaxis=dict(
-                    title_text="Season →",
-                    type="category",
+                    row=2, col=1,
+                )
+
+                if strat_team != "All":
+                    t_starters = win_starters[win_starters["team_clean"] == strat_team]
+                    if not t_starters.empty:
+                        t_dnf_yr = t_starters.assign(dnf=~t_starters["finished"]).groupby("season")["dnf"].sum().reindex(cal_years)
+                        t_dnf_vals = [float(t_dnf_yr.at[y]) if y in win_seasons and pd.notna(t_dnf_yr.at[y]) else np.nan for y in cal_years]
+                        fig_yr.add_trace(
+                            go.Bar(
+                                x=cal_years,
+                                y=t_dnf_vals,
+                                name=f"{strat_team} DNFs",
+                                showlegend=False,
+                                marker=dict(color="rgba(45, 212, 191, 0.28)", line=dict(color=TEAM_COLOR, width=2.2)),
+                                width=0.58,
+                                customdata=[[y] for y in cal_years],
+                                hovertemplate=f"<b>{strat_team} · %{{x}}</b><br>DNFs: %{{y:.0f}}<extra></extra>",
+                            ),
+                            row=2, col=1,
+                        )
+
+                # Callout annotations for rule/race outliers (2024 red flag, 2025 2-stop rule, 2026 late caution)
+                callout_offsets = {2024: (-20, -28), 2025: (-22, -26), 2026: (-24, 34)}
+                for idx_y, y in enumerate(cal_years):
+                    note_txt = SEASON_CALLOUTS.get((track, y))
+                    if note_txt and np.isfinite(mean_stops[idx_y]):
+                        ax_o, ay_o = callout_offsets.get(y, (0, -26))
+                        fig_yr.add_annotation(
+                            x=y, y=mean_stops[idx_y], xref="x", yref="y",
+                            text=note_txt, showarrow=True, arrowhead=2, arrowsize=0.8, arrowwidth=1.2,
+                            arrowcolor=PW_MUTED, ax=ax_o, ay=ay_o,
+                            font=dict(size=9.5, color=PW_TEXT),
+                            bgcolor="rgba(19, 22, 31, 0.88)", bordercolor=PW_BORDER, borderwidth=1, borderpad=3,
+                        )
+
+                # Mark single missing seasons (e.g. 2020 COVID cancellation) explicitly in the gap
+                missing_yrs = [y for y, ok in zip(cal_years, has_race) if not ok]
+                if 1 <= len(missing_yrs) <= 2:
+                    for my in missing_yrs:
+                        fig_yr.add_annotation(
+                            x=my, y=0.12, xref="x", yref="y",
+                            text="no<br>race", showarrow=False,
+                            font=dict(size=9, color=PW_MUTED),
+                        )
+
+                finite_stops = [v for v in mean_stops if np.isfinite(v)]
+                max_stops_y = max(finite_stops) if finite_stops else 2.0
+                if strat_team != "All" and not team_all_fin.empty:
+                    max_stops_y = max(max_stops_y, float(team_all_fin.groupby("season")["stops"].mean().max()))
+                finite_dnfs = [v for v in dnf_vals if np.isfinite(v)]
+                max_dnf_y = max(finite_dnfs) if finite_dnfs else 5.0
+
+                x_tick_text = [
+                    f"<span style='color:{PW_SELECT}'><b>{y}</b></span>" if y == season else str(y)
+                    for y in cal_years
+                ]
+                fig_yr.update_layout(
+                    height=390,
+                    barmode="overlay",
+                    margin=dict(l=8, r=8, t=28, b=8),
+                    dragmode=False,
+                    clickmode="event+select",
+                    font=dict(color=PW_TEXT),
+                    legend=dict(orientation="h", yanchor="bottom", y=1.02, x=0, font=dict(color=PW_TEXT, size=11)),
+                    paper_bgcolor=PW_PLOT,
+                    plot_bgcolor=PW_PLOT,
+                )
+                fig_yr.update_xaxes(
+                    range=[y_lo - 0.55, y_hi + 0.55],
                     tickmode="array",
-                    tickvals=cx_strs,
-                    ticktext=cx_ticks,
-                ),
-                yaxis=dict(title_text="% of clean laps", range=[0, 100], ticksuffix="%"),
-            )
+                    tickvals=cal_years,
+                    ticktext=x_tick_text,
+                    showgrid=False,
+                    row=1, col=1,
+                )
+                fig_yr.update_xaxes(
+                    title=dict(text="Season →", font=dict(color=PW_MUTED, size=12)),
+                    range=[y_lo - 0.55, y_hi + 0.55],
+                    tickmode="array",
+                    tickvals=cal_years,
+                    ticktext=x_tick_text,
+                    tickfont=dict(color=PW_TEXT, size=10.5),
+                    showgrid=False,
+                    row=2, col=1,
+                )
+                fig_yr.update_yaxes(
+                    title=dict(text="Avg stops", font=dict(color=PW_MUTED, size=11.5)),
+                    range=[0, max(max_stops_y * 1.32, 2.4)],
+                    tickfont=dict(color=PW_MUTED, size=10.5),
+                    gridcolor=PW_GRID,
+                    zerolinecolor=PW_GRID,
+                    row=1, col=1,
+                )
+                fig_yr.update_yaxes(
+                    title=dict(text="DNFs", font=dict(color=PW_MUTED, size=11.5)),
+                    range=[0, max(max_dnf_y * 1.25, 4)],
+                    tickfont=dict(color=PW_MUTED, size=10.5),
+                    gridcolor=PW_GRID,
+                    zerolinecolor=PW_GRID,
+                    row=2, col=1,
+                )
             st.plotly_chart(
-                fig_comp,
-                key=tyre_comp_key,
-                on_select=on_tyre_comp_click,
+                fig_yr,
+                key=strat_yr_key,
+                on_select=on_strat_year_click,
                 selection_mode="points",
                 width="stretch",
                 config={"displayModeBar": False},
             )
-            if 2018 in comp_seasons:
-                st.caption("2018 used Pirelli's absolute compound names (Hypersoft–Superhard); from 2019 onward each "
-                           "dry weekend uses Soft, Medium and Hard.")
-        else:
-            st.info(f"No compound data for {strat_team} in {yr_span}.")
+            st.markdown(
+                f"<div style='font-size:0.8rem;color:{PW_MUTED}'>Separate scales prevent false crossover readings; "
+                "empty slots mark years when the Grand Prix was not held.</div>",
+                unsafe_allow_html=True,
+            )
 
-    with st_r2_right:
-        st.markdown(f"**Tyre pace by tyre age · {season}**")
-        s_laps = tlaps_all[
-            (tlaps_all["season"] == season)
-            & (tlaps_all["compound"] != "Unknown")
-            & tlaps_all["tyre_life"].notna()
-        ].copy()
-        fig_wear = go.Figure()
-        if not s_laps.empty:
-            s_laps["tyre_life_int"] = s_laps["tyre_life"].astype(int)
-            wear_comps = [c for c in COMPOUNDS if c in s_laps["compound"].unique() and c != "Unknown"]
-            all_y_vals = []
-            max_age_seen = 10
+        st.markdown("<div style='height:0.55rem'></div>", unsafe_allow_html=True)
 
-            for c in wear_comps:
-                sub = s_laps[s_laps["compound"] == c]
-                xs_c, ys_c, ns_c = tyre_age_curve(
-                    sub["tyre_life_int"].to_numpy(int),
-                    sub["lap_time"].to_numpy(float),
-                )
-                if not len(xs_c):
-                    continue
-                active_c = strat_tyre in ("All", c)
-                all_y_vals.extend(ys_c.tolist())
-                max_age_seen = max(max_age_seen, int(xs_c.max()))
-                fig_wear.add_trace(go.Scatter(
-                    x=xs_c,
-                    y=ys_c,
-                    mode="lines",
-                    name="Inter" if c == "Intermediate" else c,
-                    line=dict(
-                        color=TYRE_COLORS.get(c, MUTED),
-                        width=3.4 if (strat_tyre == c) else 2.6,
+        # ---- Row 2: Tyre composition over time (S/M/H normalized) | 3-panel Tyre wear ----
+        st_r2_left, st_r2_right = st.columns([0.92, 1.48], gap="large")
+
+        with st_r2_left:
+            tyre_comp_key = f"tyre_comp_{st.session_state.get('tyre_comp_nonce', 0)}"
+
+            def on_tyre_comp_click() -> None:
+                pts = st.session_state.get(tyre_comp_key, {}).get("selection", {}).get("points", [])
+                if not pts or "customdata" not in pts[0]:
+                    return
+                cd = pts[0]["customdata"]
+                comp = str(cd[0] if isinstance(cd, (list, tuple, np.ndarray)) else cd)
+                if comp in strat_tyre_opts:
+                    st.session_state.strat_tyre = "All" if st.session_state.strat_tyre == comp else comp
+                st.session_state.tyre_comp_nonce = st.session_state.get("tyre_comp_nonce", 0) + 1
+
+            field_comp_laps = win_laps[win_laps["compound"] != "Unknown"]
+            comp_scope = (
+                field_comp_laps if strat_team == "All"
+                else field_comp_laps[field_comp_laps["team_clean"] == strat_team]
+            )
+            comp_badge = (
+                "" if strat_team == "All"
+                else f" <span style='color:{TEAM_COLOR};font-weight:700'>· {strat_team}</span>"
+            )
+            st.markdown(
+                f"<div style='font-weight:700;font-size:1.02rem;color:{PW_TEXT}'>"
+                f"Tyre composition over time{comp_badge} "
+                f"<span style='font-weight:400;font-size:0.85rem;color:{PW_MUTED}'>· click a tyre to highlight</span></div>",
+                unsafe_allow_html=True,
+            )
+            fig_comp = go.Figure()
+            if not comp_scope.empty:
+                ct = comp_scope.groupby(["season", "compound"]).size().unstack(fill_value=0).reindex(cal_years, fill_value=0)
+                ct_field = field_comp_laps.groupby(["season", "compound"]).size().unstack(fill_value=0).reindex(cal_years, fill_value=0)
+                row_totals = ct.sum(axis=1)
+                f_totals = ct_field.sum(axis=1).replace(0, 1)
+                used_comps = [c for c in STRATEGY_COMPOUNDS if c in ct.columns and ct[c].sum() > 0]
+                for c in used_comps:
+                    counts_c = ct[c].to_numpy(int)
+                    pcts_c = np.where(row_totals > 0, ct[c] / row_totals.replace(0, 1) * 100.0, np.nan)
+                    f_pcts_c = (ct_field[c] / f_totals * 100.0).to_numpy(float) if c in ct_field.columns else np.zeros(len(cal_years))
+                    active_c = strat_tyre in ("All", c)
+                    fig_comp.add_trace(go.Bar(
+                        x=cal_years,
+                        y=pcts_c,
+                        name="Inter" if c == "Intermediate" else c,
+                        marker=dict(
+                            color=TYRE_COLORS.get(c, PW_MUTED),
+                            line=dict(color=PW_PLOT, width=1.2),
+                        ),
+                        width=0.64,
+                        opacity=1.0 if active_c else 0.24,
+                        customdata=np.stack([[c] * len(cal_years), counts_c, f_pcts_c], axis=1),
+                        hovertemplate=(
+                            f"<b>{c} · %{{x}}</b><br>"
+                            + (
+                                f"{strat_team}: %{{y:.1f}}% (%{{customdata[1]}} laps) · Field: %{{customdata[2]:.1f}}%"
+                                if strat_team != "All"
+                                else "%{y:.1f}% of clean laps (%{customdata[1]} laps)"
+                            )
+                            + "<br>Click to highlight<extra></extra>"
+                        ),
+                    ))
+                cx_ticks = [
+                    f"<span style='color:{PW_SELECT}'><b>{y}</b></span>" if y == season else str(y)
+                    for y in cal_years
+                ]
+                fig_comp.update_layout(
+                    height=380,
+                    margin=dict(l=8, r=8, t=28, b=8),
+                    barmode="stack",
+                    dragmode=False,
+                    clickmode="event+select",
+                    font=dict(color=PW_TEXT),
+                    legend=dict(orientation="h", yanchor="bottom", y=1.02, x=0, font=dict(color=PW_TEXT, size=11)),
+                    paper_bgcolor=PW_PLOT,
+                    plot_bgcolor=PW_PLOT,
+                    xaxis=dict(
+                        title=dict(text="Season →", font=dict(color=PW_MUTED, size=12)),
+                        range=[y_lo - 0.55, y_hi + 0.55],
+                        tickmode="array",
+                        tickvals=cal_years,
+                        ticktext=cx_ticks,
+                        tickfont=dict(color=PW_TEXT, size=10.5),
+                        showgrid=False,
                     ),
+                    yaxis=dict(
+                        title=dict(text="% of clean laps", font=dict(color=PW_MUTED, size=12)),
+                        range=[0, 100],
+                        ticksuffix="%",
+                        tickfont=dict(color=PW_MUTED, size=10.5),
+                        gridcolor=PW_GRID,
+                    ),
+                )
+                st.plotly_chart(
+                    fig_comp,
+                    key=tyre_comp_key,
+                    on_select=on_tyre_comp_click,
+                    selection_mode="points",
+                    width="stretch",
+                    config={"displayModeBar": False},
+                )
+                st.markdown(
+                    f"<div style='font-size:0.8rem;color:{PW_MUTED}'>All seasons (including 2018) use each "
+                    "weekend's Soft, Medium and Hard nomination so compounds compare like-for-like.</div>",
+                    unsafe_allow_html=True,
+                )
+            else:
+                st.info(f"No compound data for {strat_team} in {yr_span}.")
+
+        with st_r2_right:
+            st.markdown(
+                f"<div style='font-weight:700;font-size:1.02rem;color:{PW_TEXT}'>"
+                f"Tyre wear vs stint start · <span style='color:{PW_SELECT}'>{season}</span></div>",
+                unsafe_allow_html=True,
+            )
+            s_laps = tlaps_all[
+                (tlaps_all["season"] == season)
+                & (tlaps_all["compound"] != "Unknown")
+                & tlaps_all["tyre_life"].notna()
+            ].copy()
+            if not s_laps.empty:
+                s_laps["tyre_life_int"] = s_laps["tyre_life"].astype(int)
+                norm_df, panel_comps, wear_curves, fuel_rate = stint_wear_data(s_laps)
+                n_panels = len(panel_comps)
+
+                panel_titles = []
+                for c in panel_comps:
+                    c_lbl = "Inter" if c == "Intermediate" else c
+                    c_hex = TYRE_COLORS.get(c, PW_TEXT)
+                    slp = wear_curves[c]["slope10"]
+                    if pd.notna(slp):
+                        rate_str = f"{slp:+.2f}s / 10L".replace("-", "−")
+                    elif len(wear_curves[c]["xs"]) > 0:
+                        rate_str = "short stint"
+                    else:
+                        rate_str = "&lt;3 cars"
+                    panel_titles.append(f"<span style='color:{c_hex}'><b>{c_lbl}</b></span> · {rate_str}")
+
+                fig_wear = make_subplots(
+                    rows=1,
+                    cols=n_panels,
+                    shared_yaxes=True,
+                    shared_xaxes=True,
+                    horizontal_spacing=0.045,
+                    subplot_titles=panel_titles,
+                )
+                for ann in fig_wear.layout.annotations:
+                    ann.font = dict(size=11, color=PW_TEXT)
+
+                band_y_vals = [0.0]
+                max_age_seen = 15
+                shown_drv_legend: set[str] = set()
+                shown_team_legend = False
+
+                for col_i, c in enumerate(panel_comps, start=1):
+                    active_c = strat_tyre in ("All", c)
+                    c_hex = TYRE_COLORS.get(c, PW_MUTED)
+                    cdata = wear_curves[c]
+                    xs_m = cdata["xs"]
+                    med_m = cdata["med"]
+                    q25_m = cdata["q25"]
+                    q75_m = cdata["q75"]
+                    cars_m = cdata["cars"]
+                    laps_m = cdata["laps"]
+
+                    fig_wear.add_hline(
+                        y=0.0,
+                        line=dict(color="rgba(241, 243, 245, 0.28)", width=1, dash="dash"),
+                        row=1, col=col_i,
+                    )
+
+                    # Faint background dots for picked drivers (or selected constructor) — no connecting lines
+                    if not norm_df.empty and drvs:
+                        for d in drvs:
+                            d_sub = norm_df[(norm_df["driver"] == d) & (norm_df["compound"] == c)]
+                            if d_sub.empty:
+                                continue
+                            ages_d = d_sub["stint_age"].to_numpy(int)
+                            loss_d = d_sub["time_lost"].to_numpy(float)
+                            max_age_seen = max(max_age_seen, int(ages_d.max()))
+                            show_leg = d not in shown_drv_legend
+                            shown_drv_legend.add(d)
+                            fig_wear.add_trace(
+                                go.Scatter(
+                                    x=ages_d,
+                                    y=loss_d,
+                                    mode="markers",
+                                    name=names.get(d, d),
+                                    legendgroup=f"drv_{d}",
+                                    showlegend=show_leg,
+                                    marker=dict(
+                                        size=5,
+                                        color=drv_color[d],
+                                        opacity=0.45 if active_c else 0.16,
+                                        line=dict(color="rgba(255,255,255,0.65)", width=0.7),
+                                    ),
+                                    customdata=np.stack(
+                                        [d_sub["lap"].to_numpy(int), [f"{v:+.2f}s".replace("-", "−") for v in loss_d]],
+                                        axis=1,
+                                    ),
+                                    hovertemplate=(
+                                        f"<b>{names.get(d, d)} · {c}</b><br>"
+                                        "Stint lap %{x} (race lap %{customdata[0]}): %{customdata[1]}<extra></extra>"
+                                    ),
+                                ),
+                                row=1, col=col_i,
+                            )
+                    elif not norm_df.empty and strat_team != "All":
+                        t_sub = norm_df[(norm_df["team_clean"] == strat_team) & (norm_df["compound"] == c)]
+                        if not t_sub.empty:
+                            ages_t = t_sub["stint_age"].to_numpy(int)
+                            loss_t = t_sub["time_lost"].to_numpy(float)
+                            max_age_seen = max(max_age_seen, int(ages_t.max()))
+                            fig_wear.add_trace(
+                                go.Scatter(
+                                    x=ages_t,
+                                    y=loss_t,
+                                    mode="markers",
+                                    name=f"{strat_team} laps",
+                                    legendgroup="team_dots",
+                                    showlegend=not shown_team_legend,
+                                    marker=dict(
+                                        symbol="diamond",
+                                        size=5,
+                                        color=TEAM_COLOR,
+                                        opacity=0.45 if active_c else 0.16,
+                                    ),
+                                    customdata=np.stack(
+                                        [t_sub["driver"].to_numpy(str), [f"{v:+.2f}s".replace("-", "−") for v in loss_t]],
+                                        axis=1,
+                                    ),
+                                    hovertemplate=(
+                                        f"<b>{strat_team} (%{{customdata[0]}}) · {c}</b><br>"
+                                        "Stint lap %{x}: %{customdata[1]}<extra></extra>"
+                                    ),
+                                ),
+                                row=1, col=col_i,
+                            )
+                            shown_team_legend = True
+
+                    if len(xs_m) >= 2:
+                        band_y_vals.extend(q25_m.tolist() + q75_m.tolist())
+                        max_age_seen = max(max_age_seen, int(xs_m.max()))
+                        if active_c:
+                            fig_wear.add_trace(
+                                go.Scatter(
+                                    x=xs_m, y=q75_m, mode="lines", line=dict(width=0),
+                                    showlegend=False, hoverinfo="skip",
+                                ),
+                                row=1, col=col_i,
+                            )
+                            fig_wear.add_trace(
+                                go.Scatter(
+                                    x=xs_m, y=q25_m, mode="lines", line=dict(width=0),
+                                    fill="tonexty", fillcolor=TYRE_BAND_RGBA.get(c, "rgba(255,255,255,0.14)"),
+                                    showlegend=False, hoverinfo="skip",
+                                ),
+                                row=1, col=col_i,
+                            )
+                        fig_wear.add_trace(
+                            go.Scatter(
+                                x=xs_m,
+                                y=med_m,
+                                mode="lines",
+                                name=c,
+                                showlegend=False,
+                                line=dict(color=c_hex, width=2.8),
+                                opacity=1.0 if active_c else 0.28,
+                                customdata=np.stack(
+                                    [[f"{v:+.2f}s".replace("-", "−") for v in med_m], cars_m, laps_m],
+                                    axis=1,
+                                ),
+                                hovertemplate=(
+                                    f"<b>{c} · stint lap %{{x}}</b><br>"
+                                    "Time lost vs stint start: <b>%{customdata[0]}</b><br>"
+                                    "Contributing sample: %{customdata[1]} cars (%{customdata[2]} laps)<extra></extra>"
+                                ),
+                            ),
+                            row=1, col=col_i,
+                        )
+                    else:
+                        fig_wear.add_annotation(
+                            x=0.5, y=0.5,
+                            xref=f"x{col_i if col_i > 1 else ''} domain",
+                            yref=f"y{col_i if col_i > 1 else ''} domain",
+                            text="Fewer than 3 cars<br>ran this compound",
+                            showarrow=False,
+                            font=dict(size=10, color=PW_MUTED),
+                        )
+
+                y_arr = np.asarray(band_y_vals, dtype=float)
+                y_lo_w = min(-0.45, float(np.percentile(y_arr, 3)) - 0.25)
+                y_hi_w = max(1.6, float(np.percentile(y_arr, 97)) + 0.30)
+
+                fig_wear.update_layout(
+                    height=380,
+                    margin=dict(l=8, r=8, t=42 if (drvs or strat_team != "All") else 30, b=8),
+                    dragmode=False,
+                    font=dict(color=PW_TEXT),
+                    legend=dict(orientation="h", yanchor="bottom", y=1.10, x=0, font=dict(color=PW_TEXT, size=10.5)),
+                    paper_bgcolor=PW_PLOT,
+                    plot_bgcolor=PW_PLOT,
+                )
+                for col_i in range(1, n_panels + 1):
+                    fig_wear.update_xaxes(
+                        title=dict(text="Stint lap →" if col_i == (n_panels + 1) // 2 else "", font=dict(color=PW_MUTED, size=11.5)),
+                        range=[0.5, max_age_seen + 1.5],
+                        tickfont=dict(color=PW_MUTED, size=10),
+                        gridcolor=PW_GRID,
+                        row=1, col=col_i,
+                    )
+                    fig_wear.update_yaxes(
+                        title=dict(text="Time lost vs first 3 laps (s)" if col_i == 1 else "", font=dict(color=PW_MUTED, size=11.5)),
+                        range=[y_lo_w, y_hi_w],
+                        ticksuffix="s",
+                        tickfont=dict(color=PW_MUTED, size=10),
+                        gridcolor=PW_GRID,
+                        zeroline=False,
+                        row=1, col=col_i,
+                    )
+
+                st.plotly_chart(fig_wear, key="tyre_wear", width="stretch", config={"displayModeBar": False})
+                monaco_note = ""
+                if track == "Monaco":
+                    if season == 2025:
+                        monaco_note = (" In 2025's 2-stop race, teams backed up the pack deliberately to protect "
+                                       "pit windows, so pace loss reflects team tactics rather than tyre wear.")
+                    else:
+                        monaco_note = (" At Monaco, tyre wear is always partly hidden by traffic queues and "
+                                       "deliberate tyre management.")
+                st.markdown(
+                    f"<div style='font-size:0.8rem;color:{PW_MUTED}'>Each stint starts at 0s (first 3 laps); "
+                    f"race-lap fuel burn (~{fuel_rate:.2f}s/lap) removed. Bands show 25th–75th percentile where "
+                    f"≥3 cars run.{monaco_note}</div>",
+                    unsafe_allow_html=True,
+                )
+            else:
+                st.info(f"No tyre-age data recorded for {track} {season}.")
+
+        st.markdown("<div style='height:0.65rem'></div>", unsafe_allow_html=True)
+
+        # ---- Row 3: Classic F1 Driver Tyre Stint Strategy Chart for Focused Season ----
+        tlaps_s = tlaps_all[tlaps_all["season"] == season]
+        starters_s = starters_all[starters_all["season"] == season]
+        drv_strat_s = drv_strat_all[drv_strat_all["season"] == season]
+        stint_segs = season_stint_segments(tlaps_s, starters_s, drv_strat_s)
+
+        stint_chart_key = f"stint_gantt_{season}_{st.session_state.get('stint_nonce', 0)}"
+
+        def on_stint_click() -> None:
+            pts = st.session_state.get(stint_chart_key, {}).get("selection", {}).get("points", [])
+            if not pts or "customdata" not in pts[0]:
+                return
+            cd = pts[0]["customdata"]
+            drv = str(cd[0] if isinstance(cd, (list, tuple, np.ndarray)) else cd)
+            if drv not in labels:
+                return
+            cur = list(st.session_state.drivers)
+            if drv in cur:
+                cur.remove(drv)
+            elif len(cur) < MAX_DRIVERS:
+                cur.append(drv)
+            else:
+                cur = cur[1:] + [drv]
+            st.session_state.drivers = cur
+            st.session_state.stint_nonce = st.session_state.get("stint_nonce", 0) + 1
+
+        st.markdown(
+            f"<div style='font-weight:700;font-size:1.02rem;color:{PW_TEXT}'>"
+            f"Tyre stint strategies by driver · <span style='color:{PW_SELECT}'>{season}</span> "
+            f"<span style='font-weight:400;font-size:0.85rem;color:{PW_MUTED}'>"
+            f"· finishing order (P1 top) · click a driver bar to compare</span></div>",
+            unsafe_allow_html=True,
+        )
+        if not stint_segs.empty:
+            fig_stints = go.Figure()
+            race_total_laps = max(int(tlaps_s["lap"].max()), int(stint_segs["end"].max()))
+            ordered_drvs = starters_s.sort_values("position")
+            row_keys = [f"P{int(r.position)}  {r.driver}" for r in ordered_drvs.itertuples()]
+            key_of_drv = {r.driver: f"P{int(r.position)}  {r.driver}" for r in ordered_drvs.itertuples()}
+            stint_segs["row_key"] = stint_segs["driver"].map(key_of_drv)
+
+            y_tick_html = []
+            for r in ordered_drvs.itertuples():
+                rk = key_of_drv[r.driver]
+                if r.driver in drv_color:
+                    y_tick_html.append(f"<span style='color:{drv_color[r.driver]}'><b>{rk}</b></span>")
+                elif strat_team != "All" and r.team_clean == strat_team:
+                    y_tick_html.append(f"<span style='color:{TEAM_COLOR}'><b>{rk}</b></span>")
+                elif not r.finished:
+                    y_tick_html.append(f"<span style='color:{PW_MUTED}'>{rk}</span>")
+                else:
+                    y_tick_html.append(rk)
+
+            comp_short = {"Soft": "S", "Medium": "M", "Hard": "H", "Intermediate": "I", "Wet": "W"}
+            seg_order = ["Soft", "Medium", "Hard", "Intermediate", "Wet", "Unknown", "Unrecorded", "Out early"]
+            for c in seg_order:
+                c_df = stint_segs[stint_segs["compound"] == c]
+                if c_df.empty:
+                    continue
+                is_real = c in STRATEGY_COMPOUNDS
+                active_c = (strat_tyre in ("All", c)) if is_real else (strat_tyre == "All")
+                fill_c = TYRE_COLORS.get(c, "#3f4659") if c not in ("Unrecorded", "Out early") else "#353b4d"
+                dark_ink = c in ("Medium", "Hard")
+                bar_texts = [
+                    (f"<b>{comp_short[c]}</b>" if (c in comp_short and l >= 5) else "")
+                    for l in c_df["laps"]
+                ]
+                border_colors = [
+                    drv_color[d] if d in drv_color
+                    else (TEAM_COLOR if (strat_team != "All" and tm == strat_team) else PW_PLOT)
+                    for d, tm in zip(c_df["driver"], c_df["team_clean"])
+                ]
+                border_widths = [
+                    2.2 if (d in drv_color or (strat_team != "All" and tm == strat_team)) else 1.6
+                    for d, tm in zip(c_df["driver"], c_df["team_clean"])
+                ]
+                disp_name = (
+                    "Inter" if c == "Intermediate"
+                    else "SC / pit stint" if c == "Unrecorded"
+                    else c
+                )
+                fig_stints.add_trace(go.Bar(
+                    y=c_df["row_key"],
+                    x=c_df["end"] - c_df["start"],
+                    base=c_df["start"],
+                    orientation="h",
+                    name=disp_name,
+                    showlegend=(c != "Out early"),
+                    marker=dict(color=fill_c, line=dict(color=border_colors, width=border_widths)),
                     opacity=1.0 if active_c else 0.25,
-                    customdata=np.stack([[fmt_time(v, True) for v in ys_c], ns_c], axis=1),
+                    text=bar_texts,
+                    textposition="inside",
+                    insidetextanchor="middle",
+                    insidetextfont=dict(color="#111318" if dark_ink else "#ffffff", size=10),
+                    customdata=np.stack(
+                        [
+                            c_df["driver"].to_numpy(str),
+                            c_df["driver_name"].to_numpy(str),
+                            c_df["team_clean"].to_numpy(str),
+                            np.maximum(c_df["start"].round().astype(int), 1),
+                            c_df["end"].round().astype(int),
+                            c_df["laps"].to_numpy(int),
+                            c_df["stops"].to_numpy(int),
+                            c_df["status"].to_numpy(str),
+                        ],
+                        axis=1,
+                    ),
                     hovertemplate=(
-                        f"<b>{c} · tyre lap %{{x}}</b><br>"
-                        "Median pace: %{customdata[0]} (%{customdata[1]} nearby laps)<extra></extra>"
+                        "<b>%{customdata[1]} (%{customdata[2]})</b> · " + disp_name + "<br>"
+                        "Laps %{customdata[3]}–%{customdata[4]} (%{customdata[5]} laps) · "
+                        "Total stops: %{customdata[6]} · %{customdata[7]}<br>"
+                        "Click to compare driver<extra></extra>"
                     ),
                 ))
 
-            # Overlay compared drivers' stints in the focused season (or selected constructor's laps)
-            if drvs:
-                for d in drvs:
-                    d_sub = s_laps[s_laps["driver"] == d]
-                    if strat_tyre != "All":
-                        d_sub = d_sub[d_sub["compound"] == strat_tyre]
-                    if d_sub.empty:
-                        continue
-                    first_stint = True
-                    for _, st_df in d_sub.groupby("stint"):
-                        ages_d = st_df["tyre_life_int"].to_numpy(int)
-                        lt_d = st_df["lap_time"].to_numpy(float)
-                        all_y_vals.extend(lt_d.tolist())
-                        max_age_seen = max(max_age_seen, int(ages_d.max()))
-                        comp_d = str(st_df["compound"].iloc[0])
-                        fig_wear.add_trace(go.Scatter(
-                            x=ages_d,
-                            y=lt_d,
-                            mode="lines+markers",
-                            name=names.get(d, d),
-                            legendgroup=d,
-                            showlegend=first_stint,
-                            line=dict(color=drv_color[d], width=1.6, dash="dot"),
-                            marker=dict(size=5, color=drv_color[d]),
-                            customdata=np.stack(
-                                [st_df["lap"].to_numpy(int), [fmt_time(v, True) for v in lt_d]],
-                                axis=1,
-                            ),
-                            hovertemplate=(
-                                f"<b>{names.get(d, d)} · {comp_d}</b><br>"
-                                "Race lap %{customdata[0]} (tyre lap %{x}): %{customdata[1]}<extra></extra>"
-                            ),
-                        ))
-                        first_stint = False
-            elif strat_team != "All":
-                t_sub = s_laps[s_laps["team_clean"] == strat_team]
-                if strat_tyre != "All":
-                    t_sub = t_sub[t_sub["compound"] == strat_tyre]
-                if not t_sub.empty:
-                    ages_t = t_sub["tyre_life_int"].to_numpy(int)
-                    lt_t = t_sub["lap_time"].to_numpy(float)
-                    all_y_vals.extend(lt_t.tolist())
-                    max_age_seen = max(max_age_seen, int(ages_t.max()))
-                    fig_wear.add_trace(go.Scatter(
-                        x=ages_t,
-                        y=lt_t,
-                        mode="markers",
-                        name=f"{strat_team} laps",
-                        marker=dict(symbol="diamond", size=5.5, color=TEAM_COLOR, opacity=0.75),
-                        customdata=np.stack(
-                            [t_sub["driver"].to_numpy(str), t_sub["compound"].to_numpy(str),
-                             [fmt_time(v, True) for v in lt_t]],
-                            axis=1,
-                        ),
-                        hovertemplate=(
-                            f"<b>{strat_team} (%{{customdata[0]}}) · %{{customdata[1]}}</b><br>"
-                            "Tyre lap %{x}: %{customdata[2]}<extra></extra>"
-                        ),
-                    ))
+            # Mark retired cars right where their stint ended
+            end_by_drv = stint_segs.groupby("driver")["end"].max()
+            for r in ordered_drvs.itertuples():
+                if not r.finished and r.driver in end_by_drv.index:
+                    fig_stints.add_annotation(
+                        x=float(end_by_drv.loc[r.driver]) + 0.5,
+                        y=key_of_drv[r.driver],
+                        text="OUT", showarrow=False, xanchor="left",
+                        font=dict(size=9, color=PW_MUTED),
+                    )
 
-            if all_y_vals:
-                y_arr = np.asarray(all_y_vals, dtype=float)
-                w_lo, w_hi = float(np.percentile(y_arr, 1)), float(np.percentile(y_arr, 99))
-                w_pad = max((w_hi - w_lo) * 0.12, 0.35)
-                w_lo, w_hi = w_lo - w_pad, w_hi + w_pad
-                w_step = next(s for s in (0.2, 0.5, 1, 2, 5, 10) if (w_hi - w_lo) / s <= 7)
-                w_ticks = np.arange(np.ceil(w_lo / w_step) * w_step, w_hi, w_step)
-                w_dec = 0 if w_step >= 1 else 1
-                fig_wear.update_yaxes(
-                    range=[w_lo, w_hi],
-                    tickvals=w_ticks,
-                    ticktext=[f"{int(t // 60)}:{t % 60:0{3 + w_dec if w_dec else 2}.{w_dec}f}" for t in w_ticks],
-                )
-            fig_wear.update_xaxes(title_text="Laps on tyre set (tyre age) →", range=[0.5, max_age_seen + 1.5])
-            fig_wear.update_yaxes(title_text="Lap time (lower = faster)")
-            fig_wear.update_layout(
-                height=380,
-                margin=dict(l=8, r=8, t=8, b=8),
+            stint_h = max(460, len(row_keys) * 23 + 56)
+            fig_stints.update_layout(
+                height=stint_h,
+                barmode="overlay",
+                bargap=0.24,
+                margin=dict(l=8, r=28, t=28, b=8),
                 dragmode=False,
-                legend=dict(orientation="h", yanchor="bottom", y=1.0, x=0),
-                paper_bgcolor="rgba(0,0,0,0)",
-                plot_bgcolor="rgba(0,0,0,0)",
+                clickmode="event+select",
+                font=dict(color=PW_TEXT),
+                legend=dict(orientation="h", yanchor="bottom", y=1.015, x=0, font=dict(color=PW_TEXT, size=11)),
+                paper_bgcolor=PW_PLOT,
+                plot_bgcolor=PW_PLOT,
+                xaxis=dict(
+                    title=dict(text=f"Race lap (1–{race_total_laps}) →", font=dict(color=PW_MUTED, size=12)),
+                    range=[0, race_total_laps + 4],
+                    tickfont=dict(color=PW_MUTED, size=10.5),
+                    gridcolor=PW_GRID,
+                    zeroline=False,
+                ),
+                yaxis=dict(
+                    autorange="reversed",
+                    type="category",
+                    categoryorder="array",
+                    categoryarray=row_keys,
+                    tickmode="array",
+                    tickvals=row_keys,
+                    ticktext=y_tick_html,
+                    tickfont=dict(color=PW_TEXT, size=10.5),
+                    showgrid=False,
+                ),
             )
-            st.plotly_chart(fig_wear, key="tyre_wear", width="stretch", config={"displayModeBar": False})
-            st.caption(
-                f"5-lap rolling median per compound in {season}. Pace reflects both tyre wear (slower with age) "
-                "and fuel burn (~0.05s/lap faster as the car lightens)."
+            st.plotly_chart(
+                fig_stints,
+                key=stint_chart_key,
+                on_select=on_stint_click,
+                selection_mode="points",
+                width="stretch",
+                config={"displayModeBar": False},
             )
-        else:
-            st.info(f"No tyre-age data recorded for {track} {season}.")
+            st.markdown(
+                f"<div style='font-size:0.8rem;color:{PW_MUTED}'>Each bar segment is one tyre set (pit stops appear as "
+                "dark breaks between segments). Retirements end at the lap the car stopped with an OUT tag.</div>",
+                unsafe_allow_html=True,
+            )
 
 st.caption("Data: all via FastF1. Race results through its Jolpica-F1 (Ergast) interface, lap/sector timing "
            "and car positions from F1 live timing, track outline and corners from MultiViewer. Grid, maps and "

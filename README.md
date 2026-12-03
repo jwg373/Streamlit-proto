@@ -8,9 +8,10 @@ Albert Park to Yas Marina):
 2. **Segment Explorer**: the real track outline split into its three timing sectors. Click a
    sector to see the lap / sector time distribution, filter it by tyre compound, and pick up to two
    drivers to compare against the field.
-3. **Strategy Explorer**: pit-stop distributions, season-by-season pit and retirement trends,
-   tyre compound composition over time, and tyre pace vs. tyre age — filterable by constructor,
-   season range, and highlighted tyre compound, with driver overlays synced from the top bar.
+3. **Strategy Explorer**: dark Pit Wall view of pit-stop distributions (with rule outliers separated),
+   stacked season pit-stop and retirement trends, Soft / Medium / Hard compound usage over time,
+   fuel-corrected tyre wear, and each driver's tyre stint timeline — filterable by constructor,
+   season range, and highlighted tyre compound.
 
 Live app: https://blank-app-t8weoxwxcf.streamlit.app/
 
