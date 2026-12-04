@@ -167,3 +167,6 @@ cython_debug/
 
 # uv lockfile: kept local only; Streamlit Cloud installs from requirements.txt
 uv.lock
+
+# build_strategy.py per-race checkpoints
+data/.strategy_parts/
