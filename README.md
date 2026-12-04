@@ -3,11 +3,15 @@
 Interactive prototype for exploring every circuit on the **2026 F1 calendar** (23 tracks, from
 Albert Park to Yas Marina):
 
-1. **Grid Explorer**: a map of the starting grid (P1–P20) for the selected track, coloured by
-   win %, podium % or average finish from each slot. Click a slot for its details.
+1. **Grid Explorer**: a map of the starting grid (P1–P20, or P1–P22 in 2026) for the selected track,
+   coloured by win %, podium % or average finish from each slot. Click a slot for its details.
 2. **Segment Explorer**: the real track outline split into its three timing sectors. Click a
    sector to see the lap / sector time distribution, filter it by tyre compound, and pick up to two
    drivers to compare against the field.
+3. **Strategy Explorer**: dark Pit Wall view of pit-stop distributions (with rule outliers separated),
+   stacked season pit-stop and retirement trends, Soft / Medium / Hard compound usage over time,
+   fuel-corrected tyre wear, and each driver's tyre stint timeline — filterable by constructor,
+   season range, and highlighted tyre compound.
 
 Live app: https://blank-app-t8weoxwxcf.streamlit.app/
 
