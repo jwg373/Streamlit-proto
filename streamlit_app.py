@@ -56,8 +56,9 @@ HELP = {
             "field and the drivers). Harder tyres are often run later in the race on less fuel, so they can "
             "look quicker than softer ones.",
     "strategy": "Tyre strategy at this track, from every race lap and FastF1's pit-stop timing. The season in the "
-                "top bar is the focused year for tyre wear and driver stints. Highlight a tyre to pick it out "
-                "in all three charts.",
+                "top bar is the focused year for tyre wear and driver stints; the KPI boxes cover every season. Pit stops "
+                "count racing stops incl. drive-through / stop-go penalties, not red-flag stops. "
+                "Highlight a tyre to pick it out in all three charts.",
     "composition": "Share of each season's clean race laps run on each compound. Click a colour to highlight that "
                    "tyre everywhere; click it again to clear.",
     "wear": "How much slower each lap of a stint is than the stint's first 3 clean laps, per compound, for the "
@@ -261,6 +262,55 @@ def wear_curves(track: str, season: int, fuel: float) -> dict:
 def is_finisher(status) -> bool:
     s = str(status)
     return s == "Finished" or s == "Lapped" or s.startswith("+")
+
+
+# races run under a pit-stop rule of their own: kept out of the "standard rules" stop average
+# (Qatar: max 18 laps per set of tyres in 2023, 25 in 2025)
+RULE_SEASONS = {("Monaco", 2025): "2-stop rule", ("Qatar", 2023): "tyre-life limit",
+                ("Qatar", 2025): "tyre-life limit"}
+
+
+def yr_span(seasons) -> str:
+    seasons = sorted(set(int(s) for s in seasons))
+    return f"{seasons[0]}" if len(seasons) == 1 else f"{seasons[0]}–{seasons[-1]}"
+
+
+@st.cache_data
+def strategy_kpis(track: str) -> dict:
+    """The four KPI boxes, over every season with strategy data at the track."""
+    laps, stints = strategy_tables(track)
+    dates = laps.groupby("season").date.first()
+    # results of the same races (first race of a double-header season, as in the lap data)
+    res = GRID[(GRID.track == track) & GRID.season.isin(dates.index) & GRID.date.isin(dates.values)]
+    starters = res[~res.status.isin(["Did not start", "Withdrew"])]
+    fin = starters[starters.status.map(is_finisher)]
+    # racing stops incl. drive-throughs / stop-go penalties; red-flag stops don't count
+    n_stops = SSTOPS[(SSTOPS.track == track) & (SSTOPS.kind == "stop")].groupby(["season", "driver"]).size()
+    fin = fin.assign(stops=[int(n_stops.get(k, 0)) for k in zip(fin.season, fin.driver)])
+    rule = fin.season.map(lambda s: (track, s) in RULE_SEASONS)
+    clean = laps[laps.is_clean].compound_rel.value_counts(normalize=True)
+    fin_keys = set(zip(fin.season, fin.driver))
+    fin_stints = stints[[k in fin_keys for k in zip(stints.season, stints.driver)]]
+    # retired = started but not classified as a finisher (crashes included); disqualified cars aren't retirements
+    retired = starters[~starters.status.map(is_finisher) & (starters.status != "Disqualified")]
+    return {
+        "span": yr_span(dates.index),
+        "stops_std": fin.stops[~rule].mean(), "std_span": yr_span(fin.season[~rule]) if (~rule).any() else "",
+        "stops_rule": fin.stops[rule].mean() if rule.any() else None,
+        "rule_seasons": sorted(set(fin.season[rule])),
+        "stops_by_season": fin.groupby("season").stops.mean().to_dict(),
+        "tyre": clean.index[0] if len(clean) else "–", "tyre_pct": clean.iloc[0] * 100 if len(clean) else 0,
+        "stint_med": fin_stints.laps.median(),
+        "retired": len(retired), "starters": len(starters),
+    }
+
+
+def kpi_card(label: str, value: str, sub: str) -> None:
+    with st.container(border=True, height="stretch"):
+        st.markdown(f"<div style='color:{MUTED};font-size:0.9rem'>{label}</div>"
+                    f"<div style='font-size:1.55rem;font-weight:700;line-height:1.3'>{value}</div>"
+                    f"<div style='color:{MUTED};font-size:0.8rem;line-height:1.35'>{sub}</div>",
+                    unsafe_allow_html=True)
 
 
 def stint_figure(track: str, season: int, hl: str, picked: tuple, colors: tuple) -> go.Figure:
@@ -1356,6 +1406,27 @@ if view == "strategy":
         with t2:
             st.segmented_control("Highlight tyre", ["All", "Soft", "Medium", "Hard"], key="hl_tyre",
                                  required=True, label_visibility="collapsed", width="stretch")
+
+        # ---- KPI boxes (every season with strategy data at this track)
+        k = strategy_kpis(track)
+        rule_yrs = ", ".join(f"'{s % 100:02d}" for s in k["rule_seasons"])
+        rule_names = " / ".join(dict.fromkeys(RULE_SEASONS[(track, s)] for s in k["rule_seasons"]))
+        stop_sub = f"Per finisher ({k['std_span']}"
+        stop_sub += f" excl. {rule_yrs}) · {k['stops_rule']:.2f} under the {rule_names}" if rule_yrs else ")"
+        if has_focus and season in k["stops_by_season"]:
+            stop_sub += f" · {season}: {k['stops_by_season'][season]:.2f}"
+        k1, k2, k3, k4 = st.columns(4)
+        with k1:
+            kpi_card("Avg pit stops", f"{k['stops_std']:.2f} stops", stop_sub)
+        with k2:
+            kpi_card("Most-used tyre", f"{k['tyre']} · {k['tyre_pct']:.0f}%", f"Share of clean race laps ({k['span']})")
+        with k3:
+            kpi_card("Median stint length", f"{k['stint_med']:.0f} laps",
+                     f"Median laps per stint, finishers ({k['span']})")
+        with k4:
+            pct = 100 * k["retired"] / k["starters"] if k["starters"] else 0
+            kpi_card("Retirements", f"{pct:.0f}% retired",
+                     f"{k['retired']} of {k['starters']} starters, crashes included ({k['span']})")
 
         w_left, w_right = st.columns([1, 1.45], gap="large")
         # ---- tyre composition over time (every season with strategy data at this track)
