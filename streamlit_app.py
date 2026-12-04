@@ -79,7 +79,7 @@ st.markdown(
       /* top bar (track / season / drivers) stays in view while the page scrolls */
       div[data-testid="stLayoutWrapper"]:has(> .st-key-navbar), .st-key-navbar {{
         position: sticky; top: 3.75rem; z-index: 990; }}
-      .st-key-navbar {{ background: {PAGE_BG}; padding: 0.35rem 0 0.6rem;
+      .st-key-navbar {{ background: var(--f1-page-bg, {PAGE_BG}); padding: 0.35rem 0 0.6rem;
         border-bottom: 3px solid {F1_RED}; }}
       h1.title {{ font-size: 1.9rem; margin: 0; }}
       .rule {{ border-top: 3px solid {F1_RED}; margin: 0.2rem 0 0.6rem; }}
@@ -1475,38 +1475,28 @@ st.caption("Data: all via FastF1. Race results through its Jolpica-F1 (Ergast) i
            "`scripts/build_strategy.py`. Prototype for DS 511.")
 
 # Sync sticky navbar's solid background with the active Streamlit theme (instant on Light/Dark toggle)
-st.iframe(
-    """
-    <script>
-    const win = window.parent;
-    const doc = win.document;
-    function syncNavBg() {
-      const nav = doc.querySelector('.st-key-navbar');
-      const app = doc.querySelector('.stApp') || doc.body;
-      if (!nav || !app) return;
-      const bg = win.getComputedStyle(app).backgroundColor;
-      if (bg && bg !== 'rgba(0, 0, 0, 0)' && bg !== 'transparent') {
-        nav.style.backgroundColor = bg;
-      }
-    }
-    syncNavBg();
-    if (win._navBgObserver) win._navBgObserver.disconnect();
-    win._navBgObserver = new MutationObserver(() => requestAnimationFrame(syncNavBg));
-    win._navBgObserver.observe(doc.head, { childList: true, subtree: true, characterData: true });
-    const appEl = doc.querySelector('.stApp') || doc.body;
-    win._navBgObserver.observe(appEl, { attributes: true, attributeFilter: ['class', 'style', 'data-theme'] });
-    win._navBgObserver.observe(doc.documentElement, { attributes: true, attributeFilter: ['class', 'style', 'data-theme'] });
-    if (!win._navBgClickBound) {
-      win._navBgClickBound = true;
-      doc.addEventListener('click', () => {
-        setTimeout(syncNavBg, 50);
-        setTimeout(syncNavBg, 200);
-      }, true);
-      win.matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () => setTimeout(syncNavBg, 50));
-    }
-    </script>
-    """
-)
+# The script runs in the page itself (not in an iframe that a rerun can replace, which left the observer dead
+# and the bar stuck in the old theme after switching views). It copies the page background into the CSS
+# variable --f1-page-bg that the navbar's style reads, so a re-rendered navbar picks it up too.
+st.html("""<script>
+if (!window.__f1NavBg) {
+  window.__f1NavBg = true;
+  let queued = false;
+  const sync = () => {
+    queued = false;
+    const app = document.querySelector('.stApp');
+    if (!app) return;
+    const bg = getComputedStyle(app).backgroundColor;
+    if (bg && bg !== 'rgba(0, 0, 0, 0)' && bg !== 'transparent')
+      document.documentElement.style.setProperty('--f1-page-bg', bg);
+  };
+  const later = () => { if (!queued) { queued = true; requestAnimationFrame(sync); } };
+  sync();
+  // a theme switch swaps the page's style sheets and the app's classes
+  new MutationObserver(later).observe(document.head, {childList: true, subtree: true, characterData: true});
+  new MutationObserver(later).observe(document.body, {attributes: true, subtree: true, attributeFilter: ['class']});
+}
+</script>""", unsafe_allow_javascript=True)
 
 # Plotly's click-to-select uses the point under the last *hover*. Each rerun redraws the charts, so a click
 # or tap with no mouse movement first (touchscreens) selected nothing until the second try. Sending the chart
