@@ -483,7 +483,7 @@ with h1:
                 "<div style='color:#898781'>Grid position, sector times &amp; tyre strategy · data via FastF1</div>",
                 unsafe_allow_html=True)
 with h2:
-    if st.button("F1 Primer", type="primary", use_container_width=True):
+    if st.button("F1 Primer", type="primary", width="stretch"):
         primer()
 
 # --------------------------------------------------------------------------- top bar (sticky)
@@ -764,7 +764,7 @@ if view == "grid":
         gc, rc = st.columns([3.8, 1.3], gap="small")
         with gc:
             st.plotly_chart(grid_figure(stats, metric, st.session_state.grid, marks, n_slots), key=f"gridmap_{nonce}",
-                            on_select=on_grid_click, selection_mode="points", use_container_width=True,
+                            on_select=on_grid_click, selection_mode="points", width="stretch",
                             config={"displayModeBar": False})
         with rc:   # the slots sorted best first, with length-encoded mini bars
             st.markdown(rank_list_html(stats, metric, st.session_state.grid, marks, n_slots), unsafe_allow_html=True)
@@ -849,6 +849,8 @@ if view == "segment":
                                  format_func=lambda c: "Inter" if c == "Intermediate" else c)
         st.caption(f"Clean laps per tyre in {season}: "
                    + " · ".join(f"{c} {tyre_counts[c]:,}" for c in tyre_opts[1:]))
+        if "Unknown" in tyre_counts.index:
+            st.caption("Note: 'Unknown' laps come from missing tyre compound data in the official F1 live-timing feed for this race.")
     sector, tyre = st.session_state.sector or 0, st.session_state.tyre
 
     col = {0: "lap_time", 1: "s1", 2: "s2", 3: "s3"}[sector]
@@ -941,7 +943,7 @@ if view == "segment":
         st.markdown(f"**Circuit map · {track}**  <span style='color:{MUTED}'>click a sector</span>",
                     unsafe_allow_html=True)
         st.plotly_chart(track_figure(track, sector), key=f"trackmap_{track}_{nonce}", on_select=on_map_click,
-                        selection_mode="points", use_container_width=True, config={"displayModeBar": False})
+                        selection_mode="points", width="stretch", config={"displayModeBar": False})
 
     with m_right:
         # Sector spread box plot: driver medians normalized as gap to fastest driver in each sector (0s = fastest)
@@ -1022,7 +1024,7 @@ if view == "segment":
                 ),
                 yaxis=dict(autorange="reversed", title_text=""),
             )
-            st.plotly_chart(fig_box, key="sector_spread_box", use_container_width=True, config={"displayModeBar": False})
+            st.plotly_chart(fig_box, key="sector_spread_box", width="stretch", config={"displayModeBar": False})
         else:
             st.info("Not enough sector data for spread comparison.")
 
@@ -1119,7 +1121,7 @@ if view == "segment":
                 ),
                 yaxis=dict(autorange="reversed", title_text=""),
             )
-            st.plotly_chart(fig_delta, key="sector_delta", use_container_width=True, config={"displayModeBar": False})
+            st.plotly_chart(fig_delta, key="sector_delta", width="stretch", config={"displayModeBar": False})
             tyre_desc = "all tyres" if tyre == "All" else f"{tyre} tyres"
             st.caption(
                 f"0s = field median sector time across all drivers on {tyre_desc} in {season}. "
@@ -1192,7 +1194,7 @@ if view == "segment":
         fig.update_layout(height=400, margin=dict(l=8, r=8, t=8, b=8), bargap=0, dragmode=False,
                           legend=dict(orientation="h", yanchor="bottom", y=1.0, x=0),
                           paper_bgcolor="rgba(0,0,0,0)", plot_bgcolor="rgba(0,0,0,0)")
-        st.plotly_chart(fig, key="dist", use_container_width=True, config={"displayModeBar": False})
+        st.plotly_chart(fig, key="dist", width="stretch", config={"displayModeBar": False})
         if 0 < len(ft) < MIN_CURVE_LAPS:
             st.caption(f"Only {len(ft)} clean laps on {tyre} tyres in this race: bars only, no smoothed curve.")
         short = [labels[d] for d, t in dtimes.items() if len(t) < 3]
@@ -1325,7 +1327,7 @@ if view == "segment":
                 key=top10_key,
                 on_select=on_top10_click,
                 selection_mode="points",
-                use_container_width=True,
+                width="stretch",
                 config={"displayModeBar": False},
             )
             if is_fast:
@@ -1378,7 +1380,8 @@ if view == "strategy":
                                                    "(%{customdata[1]} laps)<extra></extra>"))
             for i, s in enumerate(yrs):
                 if comp.loc[s].sum() == 0:      # x is the category's position (a "2020" string would be read as 2020)
-                    fig.add_annotation(x=i, y=8, text="no<br>race", showarrow=False, font=dict(size=10, color=MUTED))
+                    empty_lbl = "no<br>race" if race_laps(track, s).empty else "no tyre<br>data"
+                    fig.add_annotation(x=i, y=8, text=empty_lbl, showarrow=False, font=dict(size=10, color=MUTED))
             fig.update_layout(height=400, margin=dict(l=8, r=8, t=8, b=8), barmode="stack", dragmode=False,
                               clickmode="event+select", legend=dict(orientation="h", yanchor="bottom", y=1.0, x=0),
                               paper_bgcolor="rgba(0,0,0,0)", plot_bgcolor="rgba(0,0,0,0)",
@@ -1388,19 +1391,20 @@ if view == "strategy":
                                                    for s in yrs]),
                               yaxis=dict(title_text="% of clean laps", ticksuffix="%", range=[0, 100]))
             st.plotly_chart(fig, key=f"tyre_comp_{st.session_state.strat_nonce}", on_select=on_tyre_click,
-                            selection_mode="points", use_container_width=True, config={"displayModeBar": False})
+                            selection_mode="points", width="stretch", config={"displayModeBar": False})
             st.caption("Share of clean race laps on each compound. 2018's named compounds (Hypersoft … Hard) are mapped "
                        "to each weekend's Soft / Medium / Hard so seasons compare like for like.")
 
         # ---- tyre wear vs stint start (focused year), with an adjustable fuel-burn assumption
         with w_right:
             st.markdown(f"**Tyre wear vs stint start · {season}**", help=HELP["wear"])
-            st.slider("Fuel effect: lap time gained per lap as fuel burns", 0.0, 0.08, step=0.01, key="fuel",
-                      format="%.2f s/lap")
-            fuel = round(float(st.session_state.fuel), 2)
             if not has_focus:
                 st.info(no_strategy_msg(track, season))
             else:
+                st.session_state.setdefault("fuel", 0.03)
+                st.slider("Fuel effect: lap time gained per lap as fuel burns", 0.0, 0.08, step=0.01, key="fuel",
+                          format="%.2f s/lap")
+                fuel = round(float(st.session_state.fuel), 2)
                 wear = wear_curves(track, season, fuel)
                 dry = ["Soft", "Medium", "Hard"]
                 fig = make_subplots(rows=1, cols=3, shared_yaxes=True, horizontal_spacing=0.04,
@@ -1441,7 +1445,7 @@ if view == "strategy":
                 fig.update_xaxes(title_text="Stint lap →", row=1, col=2)
                 fig.update_layout(height=345, margin=dict(l=8, r=8, t=28, b=8), dragmode=False,
                                   paper_bgcolor="rgba(0,0,0,0)", plot_bgcolor="rgba(0,0,0,0)")
-                st.plotly_chart(fig, key="tyre_wear", use_container_width=True, config={"displayModeBar": False})
+                st.plotly_chart(fig, key="tyre_wear", width="stretch", config={"displayModeBar": False})
                 st.caption("Clean laps only, for the baseline and every point (no lap 1, pit in/out laps, laps "
                            "under a safety car, VSC, yellow or red flag, or laps over 107 % of the fastest). "
                            f"Each stint starts at 0 s (mean of its first 3 clean laps). These graphs assume the car gets {fuel:.2f} s/lap "
@@ -1459,7 +1463,7 @@ if view == "strategy":
         else:
             fig = stint_figure(track, season, hl, tuple(drvs), tuple(drv_color.items()))
             st.plotly_chart(fig, key=f"stints_{st.session_state.strat_nonce}", on_select=on_stint_click,
-                            selection_mode="points", use_container_width=True, config={"displayModeBar": False})
+                            selection_mode="points", width="stretch", config={"displayModeBar": False})
             st.caption("A stint ends at every pit stop where the tyres were changed, red-flag tyre swaps included (◆). "
                        "Drive-throughs and stop-go penalties don't split a stint. OUT = retired; +1 lap = finished a lap "
                        "down (lapped cars stop when the leader takes the flag).")
@@ -1474,20 +1478,31 @@ st.caption("Data: all via FastF1. Race results through its Jolpica-F1 (Ergast) i
 st.iframe(
     """
     <script>
-    const doc = window.parent.document;
+    const win = window.parent;
+    const doc = win.document;
     function syncNavBg() {
       const nav = doc.querySelector('.st-key-navbar');
       const app = doc.querySelector('.stApp') || doc.body;
       if (!nav || !app) return;
-      const bg = getComputedStyle(app).backgroundColor;
+      const bg = win.getComputedStyle(app).backgroundColor;
       if (bg && bg !== 'rgba(0, 0, 0, 0)' && bg !== 'transparent') {
         nav.style.backgroundColor = bg;
       }
     }
     syncNavBg();
-    if (!window.parent._navBgObserver) {
-      window.parent._navBgObserver = new MutationObserver(syncNavBg);
-      window.parent._navBgObserver.observe(doc.head, { childList: true, subtree: true });
+    if (win._navBgObserver) win._navBgObserver.disconnect();
+    win._navBgObserver = new MutationObserver(() => requestAnimationFrame(syncNavBg));
+    win._navBgObserver.observe(doc.head, { childList: true, subtree: true, characterData: true });
+    const appEl = doc.querySelector('.stApp') || doc.body;
+    win._navBgObserver.observe(appEl, { attributes: true, attributeFilter: ['class', 'style', 'data-theme'] });
+    win._navBgObserver.observe(doc.documentElement, { attributes: true, attributeFilter: ['class', 'style', 'data-theme'] });
+    if (!win._navBgClickBound) {
+      win._navBgClickBound = true;
+      doc.addEventListener('click', () => {
+        setTimeout(syncNavBg, 50);
+        setTimeout(syncNavBg, 200);
+      }, true);
+      win.matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () => setTimeout(syncNavBg, 50));
     }
     </script>
     """
