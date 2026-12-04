@@ -7,6 +7,7 @@ app itself never calls FastF1, so it needs no credentials and no network access.
 
 from __future__ import annotations
 
+import hashlib
 from pathlib import Path
 
 import numpy as np
@@ -95,6 +96,29 @@ st.markdown(
 
 
 # --------------------------------------------------------------------------- data
+# st.cache_data keys on a function's own code and arguments only. Streamlit Cloud updates the code of the
+# running app after a push, so cached data and results could outlive a change to a data file or a
+# constant (P21/P22 showed "no race" after GRID_SLOTS went from 20 to 22). Clear the caches whenever
+# the app code or any data file changes.
+@st.cache_resource
+def _cache_state() -> dict:
+    return {"version": None}
+
+
+def _source_version() -> tuple:
+    here = Path(__file__).parent
+    code = tuple((p.name, hashlib.sha1(p.read_bytes()).hexdigest()) for p in (Path(__file__), here / "f1data.py"))
+    data = tuple((p.name, p.stat().st_size, p.stat().st_mtime_ns) for p in sorted(DATA.glob("*.csv*")))
+    return code + data
+
+
+_state, _version = _cache_state(), _source_version()
+if _state["version"] != _version:
+    if _state["version"] is not None:
+        st.cache_data.clear()
+    _state["version"] = _version
+
+
 @st.cache_data
 def load_data():
     names = ("grid_results", "track_map", "corners", "race_drivers")
@@ -138,15 +162,18 @@ def weighted_percentile(values: np.ndarray, weights: np.ndarray, q: list[float])
 
 
 @st.cache_data
-def grid_stats(track: str) -> pd.DataFrame:
-    g = GRID[(GRID.track == track) & (GRID.grid.between(1, GRID_SLOTS))]
+def grid_stats(track: str, slots: int = GRID_SLOTS) -> pd.DataFrame:
+    # `slots` is an argument (not just the global) so it is part of the cache key: st.cache_data only
+    # hashes a function's code and arguments, so a running server kept serving 20-slot results (P21/P22
+    # "no race") after GRID_SLOTS went from 20 to 22
+    g = GRID[(GRID.track == track) & (GRID.grid.between(1, slots))]
     stats = g.groupby("grid").agg(
         races=("position", "size"),
         win=("position", lambda p: (p == 1).mean()),
         podium=("position", lambda p: (p <= 3).mean()),
         finish=("position", "mean"),
     )
-    return stats.reindex(range(1, GRID_SLOTS + 1))
+    return stats.reindex(range(1, slots + 1))
 
 
 def fmt_metric(metric: str, v: float) -> str:
@@ -591,7 +618,7 @@ st.markdown("<style>" + "".join(
 # --------------------------------------------------------------------------- 1. grid explorer
 if view == "grid":
     n_slots = 22 if season == 2026 else 20
-    stats = grid_stats(track).reindex(range(1, n_slots + 1))
+    stats = grid_stats(track, GRID_SLOTS).reindex(range(1, n_slots + 1))
     seasons_grid = GRID.loc[GRID.track == track, "season"]
     # where the picked drivers started this race (grid 0 = pit lane, so no slot to mark)
     race_grid = GRID[(GRID.track == track) & (GRID.season == season)]
