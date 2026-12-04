@@ -4755,6 +4755,28 @@ Brazil,2018,VAN,1,28,4149.178,4171.514,22.336,Soft,Medium,True,green,stop
 Brazil,2018,VER,1,35,4599.259,4622.409,23.15,Supersoft,Soft,True,green,stop
 Brazil,2018,VET,1,27,4020.643,4043.16,22.517,Soft,Medium,True,green,stop
 Brazil,2018,VET,2,53,5947.982,5970.781,22.799,Medium,Supersoft,True,green,stop
+Las Vegas,2026,ALO,1,19,5363.862,5385.281,21.419,Soft,Medium,True,sc,stop
+Las Vegas,2026,ANT,1,19,5331.238,5357.481,26.243,Medium,Soft,True,sc,stop
+Las Vegas,2026,BEA,1,19,5356.58,5379.302,22.722,Medium,Soft,True,sc,stop
+Las Vegas,2026,BOR,1,19,5339.486,5361.3,21.814,Soft,Medium,True,sc,stop
+Las Vegas,2026,BOT,1,19,5389.299,5411.249,21.95,Soft,Medium,True,sc,stop
+Las Vegas,2026,BOT,2,20,5542.789,5564.622,21.833,Medium,Soft,True,sc,stop
+Las Vegas,2026,CAM,1,18,5285.177,5312.96,27.783,Soft,Medium,True,sc,stop
+Las Vegas,2026,CAM,2,21,5675.852,5698.421,22.569,Medium,Soft,True,sc,stop
+Las Vegas,2026,COL,1,19,5338.518,5362.009,23.491,Soft,Medium,True,sc,stop
+Las Vegas,2026,GAS,1,19,5332.49,5355.104,22.614,Soft,Medium,True,sc,stop
+Las Vegas,2026,HAD,1,19,5327.823,5351.139,23.316,Soft,Medium,True,sc,stop
+Las Vegas,2026,HAD,2,26,6365.97,6398.974,33.004,Medium,Soft,True,green,stop
+Las Vegas,2026,HAM,1,20,5482.186,5514.658,32.472,Soft,Medium,True,sc,stop
+Las Vegas,2026,HUL,1,19,5347.761,5369.69,21.929,Soft,Medium,True,sc,stop
+Las Vegas,2026,LAW,1,17,5295.313,5316.948,21.635,Medium,Soft,True,sc,stop
+Las Vegas,2026,LEC,1,19,5337.961,5360.234,22.273,Soft,Medium,True,sc,stop
+Las Vegas,2026,NOR,1,19,5333.551,5358.439,24.888,Soft,Medium,True,sc,stop
+Las Vegas,2026,PIA,1,19,5337.708,5365.199,27.491,Soft,Medium,True,sc,stop
+Las Vegas,2026,RUS,1,19,5328.548,5350.55,22.002,Soft,Medium,True,sc,stop
+Las Vegas,2026,SAI,1,19,5340.109,5362.549,22.44,Soft,Medium,True,sc,stop
+Las Vegas,2026,STR,1,20,5526.588,5548.779,22.191,Soft,Medium,True,sc,stop
+Las Vegas,2026,VER,1,19,5323.034,5344.252,21.218,Soft,Medium,True,sc,stop
 Las Vegas,2025,ALB,1,13,4802.964,4826.332,23.368,Hard,Medium,True,green,stop
 Las Vegas,2025,ALB,2,14,4925.497,4955.633,30.136,Medium,Hard,True,green,stop
 Las Vegas,2025,ALB,3,34,6895.818,6925.242,29.424,Hard,Medium,True,green,stop
@@ -4848,6 +4870,47 @@ Las Vegas,2023,TSU,2,21,3255.141,3276.093,20.952,Medium,Hard,True,green,stop
 Las Vegas,2023,VER,1,16,2703.228,2729.931,26.703,Medium,Hard,True,green,stop
 Las Vegas,2023,VER,2,26,3726.773,3748.085,21.312,Hard,Hard,True,sc,stop
 Las Vegas,2023,ZHO,1,26,3745.241,3767.413,22.172,Hard,Medium,True,sc,stop
+Qatar,2026,ALB,1,16,4903.089,4930.922,27.833,Medium,Hard,True,green,stop
+Qatar,2026,ALB,2,33,6472.699,6512.292,39.593,Hard,Hard,True,green,stop
+Qatar,2026,ALO,1,18,5080.683,5109.258,28.575,Medium,Medium,True,green,stop
+Qatar,2026,ANT,1,11,4397.639,4431.857,34.218,Medium,Hard,True,vsc,stop
+Qatar,2026,ANT,2,35,6534.512,6562.432,27.92,Hard,Hard,True,green,stop
+Qatar,2026,BEA,1,13,4611.679,4640.171,28.492,Medium,Medium,True,green,stop
+Qatar,2026,BEA,2,31,6250.808,6279.122,28.314,Medium,Hard,True,green,stop
+Qatar,2026,BOR,1,9,4239.184,4267.138,27.954,Medium,Hard,True,green,stop
+Qatar,2026,BOR,2,30,6157.01,6187.838,30.828,Hard,Medium,True,green,stop
+Qatar,2026,BOT,1,9,4256.508,4286.975,30.467,Medium,Hard,True,green,stop
+Qatar,2026,BOT,2,30,6226.875,6255.682,28.807,Hard,Hard,True,green,stop
+Qatar,2026,CAM,1,10,4341.489,4371.437,29.948,Medium,Hard,True,green,stop
+Qatar,2026,CAM,2,37,6818.321,6849.306,30.985,Hard,Medium,True,green,stop
+Qatar,2026,COL,1,27,5872.195,5906.832,34.637,Hard,Hard,True,green,stop
+Qatar,2026,COL,2,46,7592.626,7621.453,28.827,Hard,Medium,True,green,stop
+Qatar,2026,GAS,1,14,4709.531,4738.611,29.08,Medium,Hard,True,green,stop
+Qatar,2026,GAS,2,41,7154.4,7183.724,29.324,Hard,Hard,True,green,stop
+Qatar,2026,HAD,1,11,4415.969,4456.698,40.729,Medium,Hard,True,vsc,stop
+Qatar,2026,HAD,2,31,6226.15,6257.281,31.131,Hard,Hard,True,green,stop
+Qatar,2026,HAM,1,16,4867.939,4896.179,28.24,Medium,Hard,True,green,stop
+Qatar,2026,HAM,2,37,6745.024,6773.334,28.31,Hard,Hard,True,green,stop
+Qatar,2026,HUL,1,10,4336.336,4364.241,27.905,Medium,Hard,True,green,stop
+Qatar,2026,HUL,2,37,6785.751,6813.819,28.068,Hard,Medium,True,green,stop
+Qatar,2026,LAW,1,16,4881.109,4909.342,28.233,Medium,Hard,True,green,stop
+Qatar,2026,LAW,2,31,6246.163,6274.762,28.599,Hard,Hard,True,green,stop
+Qatar,2026,LEC,1,15,4777.899,4816.053,38.154,Medium,Hard,True,green,stop
+Qatar,2026,LEC,2,30,6138.746,6167.23,28.484,Hard,Hard,True,green,stop
+Qatar,2026,NOR,1,11,4413.851,4442.356,28.505,Medium,Hard,True,vsc,stop
+Qatar,2026,NOR,2,38,6819.255,6847.216,27.961,Hard,Medium,True,green,stop
+Qatar,2026,PER,1,21,5383.363,5412.905,29.542,Hard,Hard,True,green,stop
+Qatar,2026,PER,2,45,7603.204,7634.226,31.022,Hard,Medium,True,green,stop
+Qatar,2026,PIA,1,11,4403.922,4432.255,28.333,Medium,Hard,True,vsc,stop
+Qatar,2026,PIA,2,33,6372.398,6400.54,28.142,Hard,Medium,True,green,stop
+Qatar,2026,RUS,1,11,4395.824,4424.768,28.944,Medium,Hard,True,vsc,stop
+Qatar,2026,RUS,2,34,6447.239,6483.068,35.829,Hard,Hard,True,green,stop
+Qatar,2026,SAI,1,11,4442.198,4470.369,28.171,Medium,Hard,True,vsc,stop
+Qatar,2026,SAI,2,31,6271.34,6299.836,28.496,Hard,Hard,True,green,stop
+Qatar,2026,STR,1,8,4165.167,4203.707,38.54,Medium,Medium,True,green,stop
+Qatar,2026,STR,2,24,5684.543,5763.618,79.075,Medium,Hard,True,green,stop
+Qatar,2026,VER,1,11,4407.119,4435.998,28.879,Medium,Hard,True,vsc,stop
+Qatar,2026,VER,2,31,6204.526,6232.764,28.238,Hard,Hard,True,green,stop
 Qatar,2025,ALB,1,7,4168.967,4197.873,28.906,Hard,Medium,True,sc,stop
 Qatar,2025,ALB,2,32,6507.379,6536.704,29.325,Medium,Medium,True,green,stop
 Qatar,2025,ALO,1,7,4155.342,4183.717,28.375,Medium,Medium,True,sc,stop
