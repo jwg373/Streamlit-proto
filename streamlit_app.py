@@ -672,7 +672,7 @@ def track_figure(track: str, sector: int) -> go.Figure:
     fig = go.Figure()
     if tm.empty:
         fig.add_annotation(text="No track outline available", showarrow=False, font=dict(color=MUTED))
-        fig.update_layout(height=420, xaxis=dict(visible=False), yaxis=dict(visible=False),
+        fig.update_layout(height=360, xaxis=dict(visible=False), yaxis=dict(visible=False),
                           paper_bgcolor="rgba(0,0,0,0)", plot_bgcolor="rgba(0,0,0,0)")
         return fig
     fig.add_trace(go.Scatter(x=tm.x, y=tm.y, mode="lines", hoverinfo="skip", showlegend=False,
@@ -728,12 +728,98 @@ def track_figure(track: str, sector: int) -> go.Figure:
     return fig
 
 
-st.markdown(f"**Circuit map · {track}**  <span style='color:{MUTED}'>click a sector</span>",
-            unsafe_allow_html=True)
-st.plotly_chart(track_figure(track, sector), key=f"trackmap_{track}_{nonce}", on_select=on_map_click,
-                selection_mode="points", use_container_width=True, config={"displayModeBar": False})
-
 rl = segment_laps(track, season, tyre)
+
+m_left, m_right = st.columns([1.35, 1], gap="large")
+with m_left:
+    st.markdown(f"**Circuit map · {track}**  <span style='color:{MUTED}'>click a sector</span>",
+                unsafe_allow_html=True)
+    st.plotly_chart(track_figure(track, sector), key=f"trackmap_{track}_{nonce}", on_select=on_map_click,
+                    selection_mode="points", use_container_width=True, config={"displayModeBar": False})
+
+with m_right:
+    # Sector spread box plot: driver medians normalized as gap to fastest driver in each sector (0s = fastest)
+    sec_gaps, sec_stats = {}, {}
+    if not rl.empty:
+        drv_meds = rl.groupby("driver")[["s1", "s2", "s3"]].median()
+        for s in (1, 2, 3):
+            vals = drv_meds[f"s{s}"].dropna()
+            if len(vals) >= 2:
+                g = vals - vals.min()
+                q1, med, q3 = np.percentile(g, [25, 50, 75])
+                sec_gaps[s] = g
+                sec_stats[s] = (float(q1), float(med), float(q3), float(q3 - q1), float(g.max()))
+    key_sec = max(sec_stats, key=lambda s: sec_stats[s][3]) if sec_stats else None
+    key_note = f"Key decider: S{key_sec} (IQR {sec_stats[key_sec][3]:.2f}s)" if key_sec else ""
+    st.markdown(f"**Sector spread · {season}{tyre_title}**  <span style='color:{MUTED}'>{key_note}</span>",
+                unsafe_allow_html=True)
+    if sec_gaps:
+        fig_box = go.Figure()
+        max_x = max(st_v[4] for st_v in sec_stats.values())
+        hover_x, hover_y, hover_cd = [], [], []
+        for s in (1, 2, 3):
+            if s not in sec_gaps:
+                continue
+            g = sec_gaps[s]
+            q1, med, q3, iqr, gmax = sec_stats[s]
+            lbl = f"S{s}" + (" ★" if s == key_sec else "")
+            on = sector in (0, s)
+            fig_box.add_trace(go.Box(
+                x=g.values, y=[lbl] * len(g), orientation="h", name=f"Sector {s}",
+                marker_color=SECTOR_COLORS[s], line=dict(color=SECTOR_COLORS[s], width=1.8),
+                boxpoints="outliers", opacity=1.0 if on else 0.35, showlegend=False,
+                hoverinfo="skip",
+            ))
+            hover_x.append(med)
+            hover_y.append(lbl)
+            hover_cd.append([s, med, q1, q3, iqr])
+            # Place IQR label directly beneath the center of each box so it isn't mistaken for the max value
+            fig_box.add_annotation(
+                x=(q1 + q3) / 2, y=lbl, text=f"IQR {iqr:.2f}s", showarrow=False,
+                xanchor="center", yanchor="top", yshift=-23,
+                font=dict(size=10.5, color=SECTOR_COLORS[s] if on else MUTED),
+            )
+        # Clean 3-line hover summary (Median, Q1-Q3, IQR) replacing Plotly's 7 noisy default tags
+        fig_box.add_trace(go.Scatter(
+            x=hover_x, y=hover_y, mode="markers", showlegend=False,
+            marker=dict(size=24, color="rgba(0,0,0,0)"),
+            customdata=hover_cd,
+            hovertemplate=(
+                "<b>Sector %{customdata[0]}</b><br>"
+                "Median: +%{customdata[1]:.3f}s<br>"
+                "Q1 – Q3: +%{customdata[2]:.3f}s – +%{customdata[3]:.3f}s<br>"
+                "IQR (Q3–Q1): <b>%{customdata[4]:.3f}s</b><extra></extra>"
+            ),
+        ))
+        # Overlay picked drivers' median positions as coloured dots
+        for d in drvs:
+            xs_d, ys_d, cd_d = [], [], []
+            for s in (1, 2, 3):
+                if s in sec_gaps and d in sec_gaps[s].index:
+                    xs_d.append(float(sec_gaps[s].loc[d]))
+                    ys_d.append(f"S{s}" + (" ★" if s == key_sec else ""))
+                    cd_d.append(s)
+            if xs_d:
+                fig_box.add_trace(go.Scatter(
+                    x=xs_d, y=ys_d, mode="markers", name=names.get(d, d),
+                    marker=dict(size=9, color=drv_color[d], line=dict(color="#ffffff", width=1.2)),
+                    customdata=cd_d,
+                    hovertemplate=f"<b>{names.get(d, d)}</b> (S%{{customdata}})<br>+%{{x:.3f}}s to fastest<extra></extra>",
+                ))
+        fig_box.update_layout(
+            height=360, margin=dict(l=8, r=12, t=8, b=8), dragmode=False,
+            paper_bgcolor="rgba(0,0,0,0)", plot_bgcolor="rgba(0,0,0,0)",
+            legend=dict(orientation="h", yanchor="bottom", y=1.0, x=0),
+            xaxis=dict(
+                title_text="Driver median gap to sector fastest (s) →",
+                ticksuffix="s", range=[0, max(max_x * 1.12, 0.2)],
+            ),
+            yaxis=dict(autorange="reversed", title_text=""),
+        )
+        st.plotly_chart(fig_box, key="sector_spread_box", use_container_width=True, config={"displayModeBar": False})
+    else:
+        st.info("Not enough sector data for spread comparison.")
+
 dtimes = {d: rl.loc[rl.driver == d, col].to_numpy() for d in drvs}
 dtimes = {d: t for d, t in dtimes.items() if len(t)}
 field_median = field_stat(track, season, col, "median", tyre)
@@ -747,10 +833,101 @@ if gaps:
     gap = gaps[best]
     # one value only, coloured green (faster) or red (slower) via the container's CSS key
     with k3.container(key="gap_faster" if gap < 0 else "gap_slower"):
-        st.metric(f"{best} vs field (median)" if len(gaps) == 1 else f"Quickest of {len(gaps)}: {best}",
+        st.metric(f"{best} vs field (median)" if len(gaps) == 1 else f"Faster median: {best}",
                   f"{abs(gap):.3f}s {'faster' if gap < 0 else 'slower'}")
 else:
     k3.metric("Driver vs field", "–")
+
+# Driver sector pace vs field median (grouped diverging bars): shown only when 2 drivers are selected
+if len(drvs) == 2 and not rl.empty:
+    d1, d2 = drvs[0], drvs[1]
+    rows_h2h = []
+    for s in (1, 2, 3):
+        t1 = rl.loc[rl.driver == d1, f"s{s}"].dropna()
+        t2 = rl.loc[rl.driver == d2, f"s{s}"].dropna()
+        if len(t1) and len(t2):
+            f_med = field_stat(track, season, f"s{s}", "median", tyre)
+            if f_med is None or np.isnan(f_med):
+                f_med = float(rl[f"s{s}"].median())
+            m1, m2 = float(t1.median()), float(t2.median())
+            # Negative = faster than field median (left), positive = slower than field median (right)
+            rows_h2h.append((s, f_med, m1, m2, m1 - f_med, m2 - f_med))
+    if rows_h2h:
+        st.markdown(
+            f"**Driver sector pace vs field median · {season}{tyre_title}**  "
+            f"<span style='color:{MUTED}'>← Faster than field median · 0s = field median · Slower than field median →</span>",
+            unsafe_allow_html=True,
+        )
+        y_labels = [f"<b>S{r[0]}</b>" if sector == r[0] else f"S{r[0]}" for r in rows_h2h]
+        max_abs = max(max(abs(r[4]), abs(r[5])) for r in rows_h2h)
+        max_abs = max(max_abs, 0.05)
+
+        fig_delta = go.Figure()
+        for drv, val_i, opp_i, med_i in [(d1, 4, 5, 2), (d2, 5, 4, 3)]:
+            vals = [r[val_i] for r in rows_h2h]
+            winners = [r[val_i] <= r[opp_i] for r in rows_h2h]
+            fig_delta.add_trace(go.Bar(
+                x=vals,
+                y=y_labels,
+                orientation="h",
+                name=names.get(drv, drv),
+                marker=dict(
+                    color=drv_color[drv],
+                    opacity=[1.0 if w else 0.42 for w in winners],
+                ),
+                customdata=[
+                    [r[0], fmt_time(r[med_i], False), fmt_time(r[1], False),
+                     abs(r[val_i]), "faster" if r[val_i] <= 0 else "slower"]
+                    for r in rows_h2h
+                ],
+                hovertemplate=(
+                    f"<b>{names.get(drv, drv)}</b> (Sector %{{customdata[0]}})<br>"
+                    "Driver median: %{customdata[1]}<br>"
+                    "Field median: %{customdata[2]}<br>"
+                    "%{customdata[3]:.3f}s %{customdata[4]} than field<extra></extra>"
+                ),
+            ))
+        # Prominent winner badge on the right for each sector
+        for r, y_lbl in zip(rows_h2h, y_labels):
+            diff = abs(r[2] - r[3])
+            win_d = d1 if r[2] <= r[3] else d2
+            is_tie = diff < 1e-4
+            badge_col = MUTED if is_tie else drv_color[win_d]
+            gap_txt = "<b>Tie</b> · 0.000s" if is_tie else f"<b>{win_d} faster</b> · <b>{diff:.3f}s</b>"
+            fig_delta.add_annotation(
+                xref="paper", x=1.03, y=y_lbl, text=gap_txt, showarrow=False, xanchor="left",
+                font=dict(size=13, color=badge_col),
+                bgcolor="rgba(128, 128, 128, 0.10)", bordercolor=badge_col,
+                borderwidth=1, borderpad=5,
+            )
+        fig_delta.add_vline(x=0, line=dict(color=MUTED, width=1.4))
+        fig_delta.update_layout(
+            height=225, margin=dict(l=8, r=185, t=28, b=8),
+            barmode="group", bargap=0.32, bargroupgap=0.0,
+            dragmode=False,
+            paper_bgcolor="rgba(0,0,0,0)", plot_bgcolor="rgba(0,0,0,0)",
+            legend=dict(orientation="h", yanchor="bottom", y=1.02, x=0),
+            xaxis=dict(
+                range=[-max_abs * 1.15, max_abs * 1.15], zeroline=False,
+                ticksuffix="s", showgrid=False,
+            ),
+            yaxis=dict(autorange="reversed", title_text=""),
+        )
+        st.plotly_chart(fig_delta, key="sector_delta", use_container_width=True, config={"displayModeBar": False})
+        tyre_desc = "all tyres" if tyre == "All" else f"{tyre} tyres"
+        st.caption(
+            f"0s = field median sector time across all drivers on {tyre_desc} in {season}. "
+            "Bars to the left (negative) are faster than the field; bars to the right (positive) are slower. "
+            "Brighter bar highlights the faster driver in each sector."
+        )
+    else:
+        missing_h2h = [
+            names.get(d, d) for d in (d1, d2)
+            if rl.loc[rl.driver == d, ["s1", "s2", "s3"]].dropna(how="all").empty
+        ]
+        tyre_desc = "all tyres" if tyre == "All" else f"{tyre} tyres"
+        who = " / ".join(missing_h2h) if missing_h2h else "one of the selected drivers"
+        st.caption(f"Driver sector comparison unavailable: no clean laps on {tyre_desc} in {season} for {who}.")
 
 d_left, d_right = st.columns(2, gap="large")
 with d_left:
@@ -831,22 +1008,32 @@ with d_left:
                "laps under a safety car, VSC or yellow flag, and laps slower than 107% of the race's fastest lap "
                "are removed).")
 
-
+# NEW PLOT: Top 10 fastest drivers for the current track, season, segment, and tyre selection
 with d_right:
-    # NEW PLOT: Top 10 fastest drivers for the current track, season, segment, and tyre selection
     if not rl.empty:
-        top10 = rl.groupby("driver", as_index=False)[col].min().nsmallest(10, col)
+        h_left, h_right = st.columns([1.9, 1], vertical_alignment="center")
+        with h_right:
+            top10_mode = st.segmented_control(
+                "Top 10 metric", ["fastest", "median"], default="fastest",
+                format_func={"fastest": "Fastest", "median": "Median"}.get,
+                key="top10_mode", required=True, label_visibility="collapsed", width="stretch",
+            )
+        is_fast = top10_mode == "fastest"
+        agg_fn = "min" if is_fast else "median"
+        mode_lbl = "fastest" if is_fast else "median pace"
+
+        top10 = rl.groupby("driver", as_index=False)[col].agg(agg_fn).nsmallest(10, col)
         best_t = float(top10[col].iloc[0])
         top10["gap"] = top10[col] - best_t
         top10["label"] = top10["driver"].map(lambda d: names.get(d, d))   # names only: half-width chart
+        lead_tag = "fastest" if is_fast else "quickest"
         top10["text"] = [
-            f"<span style='color:{drv_color[d]}'><b>{fmt_time(t, is_lap)} (fastest)</b></span>" if (g == 0 and d in drv_color)
-            else f"{fmt_time(t, is_lap)} (fastest)" if g == 0
+            f"<span style='color:{drv_color[d]}'><b>{fmt_time(t, is_lap)} ({lead_tag})</b></span>" if (g == 0 and d in drv_color)
+            else f"{fmt_time(t, is_lap)} ({lead_tag})" if g == 0
             else f"<span style='color:{drv_color[d]}'><b>+{g:.3f}s ({fmt_time(t, is_lap)})</b></span>" if d in drv_color
             else f"+{g:.3f}s ({fmt_time(t, is_lap)})"
             for d, t, g in zip(top10["driver"], top10[col], top10["gap"])
         ]
-        # Highlight drivers selected in the comparison picker; use neutral blue for others
         bar_colors = [drv_color.get(d, "#9ec5f4") for d in top10["driver"]]
         y_ticktext = [
             f"<span style='color:{drv_color[d]}'><b>{lbl}</b></span>" if d in drv_color else lbl
@@ -875,13 +1062,14 @@ with d_right:
             st.session_state.drivers = cur
             st.session_state.top10_nonce = st.session_state.get("top10_nonce", 0) + 1
 
-        st.markdown(
-            f"**Top 10 fastest · {season} · {SECTORS[sector]}{tyre_title}**  "
-            f"<span style='color:{MUTED}'>click a bar to compare</span>",
-            unsafe_allow_html=True,
-        )
+        with h_left:
+            st.markdown(
+                f"**Top 10 {mode_lbl} · {season} · {SECTORS[sector]}{tyre_title}**<br>"
+                f"<span style='color:{MUTED};font-size:0.85rem'>click a bar to compare</span>",
+                unsafe_allow_html=True,
+            )
+
         fig_top = go.Figure()
-        # Visible bars encoding true gap from 0s
         fig_top.add_trace(go.Bar(
             x=top10["gap"],
             y=top10["label"],
@@ -892,7 +1080,7 @@ with d_right:
             cliponaxis=False,
             hoverinfo="skip",
         ))
-        # Invisible hit-area bars so the 0s fastest row and narrow bars are easy to click
+        hover_lbl = "Best" if is_fast else "Median"
         fig_top.add_trace(go.Bar(
             x=np.maximum(top10["gap"], x_max * 0.22),
             y=top10["label"],
@@ -902,7 +1090,7 @@ with d_right:
                 [[fmt_time(t, is_lap) for t in top10[col]], top10["gap"], top10["driver"]],
                 axis=1,
             ),
-            hovertemplate="<b>%{y}</b><br>Best: %{customdata[0]} (+%{customdata[1]:.3f}s)<br>Click to toggle<extra></extra>",
+            hovertemplate=f"<b>%{{y}}</b><br>{hover_lbl}: %{{customdata[0]}} (+%{{customdata[1]:.3f}}s)<br>Click to toggle<extra></extra>",
         ))
         fig_top.update_layout(
             height=400,
@@ -914,12 +1102,12 @@ with d_right:
             paper_bgcolor="rgba(0,0,0,0)",
             plot_bgcolor="rgba(0,0,0,0)",
             xaxis=dict(
-                title_text="Gap to fastest (s) →",
-                range=[0, x_max],  # keep a true 0 baseline with room for outside labels
+                title_text=("Gap to fastest (s) →" if is_fast else "Gap to quickest median (s) →"),
+                range=[0, x_max],
                 ticksuffix="s",
             ),
             yaxis=dict(
-                autorange="reversed",  # fastest driver at the top
+                autorange="reversed",
                 title_text="",
                 tickmode="array",
                 tickvals=top10["label"],
@@ -934,6 +1122,12 @@ with d_right:
             use_container_width=True,
             config={"displayModeBar": False},
         )
+        if is_fast:
+            st.caption("Ranks each driver's single quickest clean time — shows peak speed, "
+                        "which can differ from consistent Median pace.")
+        else:
+            st.caption("Ranks each driver's typical (median) pace across clean laps — "
+                        "shows race consistency, so the quickest driver can differ from single-lap Fastest.")
     else:
         st.info("No clean laps on this selection.")
 
