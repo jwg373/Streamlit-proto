@@ -67,8 +67,8 @@ HELP = {
             "stop that doesn't change the tyres doesn't restart the set. Cars get faster as fuel burns, which hides tyre wear; the slider sets how much lap time "
             "that is worth per lap (default 0.03 s/lap), and it's added back. The title gives the average wear per "
             "10 laps.",
-    "stints": "Each driver's tyre stints in the focused year, in finishing order. A stint ends at every pit stop "
-              "where tyres were changed, including free tyre changes under a red flag (red diamond). Click a "
+    "stints": "Each driver's stints in the focused year, in finishing order. A stint ends at every pit stop, "
+              "including stops under a red flag (red diamond), even when the car went back out on the same tyres. Click a "
               "driver's bar to add or remove them from the comparison.",
 }
 
@@ -246,19 +246,26 @@ def _stint_compound(c: pd.Series) -> str:
 
 @st.cache_data
 def strategy_tables(track: str) -> tuple[pd.DataFrame, pd.DataFrame]:
-    """Every race lap at one track with `pstint`: the stint number from FastF1's pit stops (a new stint
-    starts after every stop where the tyres were changed, red-flag swaps included), plus one row per stint."""
+    """Every race lap at one track with two numbers from FastF1's pit stops: `pstint`, the stint (a new one after
+    every pit stop, red-flag stops included, whether or not the tyres were changed), and `tset`, the set of tyres
+    (a new one only after a stop where the tyres were changed). Plus one row per stint."""
     laps = SLAPS[SLAPS.track == track].copy()
     stops = SSTOPS[SSTOPS.track == track]
-    cuts = {k: np.sort(v.to_numpy()) for k, v in stops[stops.tyre_change].groupby(["season", "driver"]).lap}
-    laps["pstint"] = 1
-    for key, idx in laps.groupby(["season", "driver"]).groups.items():
-        if key in cuts:   # laps after the n-th tyre-changing in-lap are stint n + 1
-            laps.loc[idx, "pstint"] = 1 + np.searchsorted(cuts[key], laps.loc[idx, "lap"].to_numpy(), side="left")
+    for col, st_ in (("pstint", stops), ("tset", stops[stops.tyre_change])):
+        cuts = {k: np.sort(v.to_numpy()) for k, v in st_.groupby(["season", "driver"]).lap}
+        laps[col] = 1
+        for key, idx in laps.groupby(["season", "driver"]).groups.items():
+            if key in cuts:   # laps after the n-th cut (in-lap) belong to number n + 1
+                laps.loc[idx, col] = 1 + np.searchsorted(cuts[key], laps.loc[idx, "lap"].to_numpy(), side="left")
     stints = (laps.groupby(["season", "driver", "pstint"])
               .agg(start=("lap", "min"), end=("lap", "max"), compound=("compound_rel", _stint_compound))
               .reset_index())
     stints["laps"] = stints.end - stints.start + 1
+    # did the stint start on fresh tyres? (first stint: yes; later: the stop before it changed tyres)
+    changed = {(r.season, r.driver, r.lap): bool(r.tyre_change) for r in stops.itertuples()}
+    prev_end = stints.groupby(["season", "driver"]).end.shift()
+    stints["new_tyres"] = [True if pd.isna(e) else changed.get((s_, d, int(e)), True)
+                           for s_, d, e in zip(stints.season, stints.driver, prev_end)]
     return laps, stints
 
 
@@ -278,11 +285,13 @@ def wear_curves(track: str, season: int, fuel: float) -> dict:
         & r.s1.notna() & r.s2.notna() & r.s3.notna() & r.tyre_life.notna()
     r = r[green]
     r = r[r.lap_time <= WEAR_CUT * r.groupby("driver").lap_time.transform("min")]
-    r = r.merge(stints[["season", "driver", "pstint", "start"]], on=["season", "driver", "pstint"])
-    r = r.sort_values(["driver", "pstint", "lap"])
+    # follow each set of tyres (`tset`), not each stint: a stop on the same tyres doesn't restart it
+    fitted = laps.groupby(["season", "driver", "tset"]).lap.min().rename("start").reset_index()
+    r = r.merge(fitted, on=["season", "driver", "tset"])
+    r = r.sort_values(["driver", "tset", "lap"])
     r["life"] = r.tyre_life.astype(int)
     r["t_adj"] = r.lap_time + fuel * (r.lap - r.start)
-    g = r.groupby(["driver", "pstint"]).t_adj
+    g = r.groupby(["driver", "tset"]).t_adj
     r["delta"] = r.t_adj - g.transform(lambda s: s.iloc[:3].mean())
     r = r[g.transform("size") >= 5]            # too few laps on the set to show wear
     out = {"curves": {}, "titles": {}, "drivers": {}}
@@ -293,7 +302,7 @@ def wear_curves(track: str, season: int, fuel: float) -> dict:
         if len(out["curves"][c]) >= 5:         # a wear rate only where there's a curve to back it
             slope = np.polyfit(rc.life, rc.delta, 1)[0] * 10
             out["titles"][c] = f"<b>{c}</b> · {slope:+.2f}s / 10 laps"
-    out["drivers"] = {k: v[["pstint", "life", "lap", "delta"]] for k, v in r.groupby(["driver", "compound_rel"])}
+    out["drivers"] = {k: v[["tset", "life", "lap", "delta"]] for k, v in r.groupby(["driver", "compound_rel"])}
     return out
 
 
@@ -371,18 +380,21 @@ def stint_figure(track: str, season: int, hl: str, picked: tuple, colors: tuple)
             opacity=1 if hl in ("All", c) else 0.25,
             text=[TYRE_LETTER[c] if n >= 3 else "" for n in sc.laps], textposition="inside",
             insidetextanchor="middle", textangle=0, constraintext="none", textfont=dict(size=10, color="#fff" if c in ("Soft", "Wet", "Unknown") else "#222"),
-            customdata=np.stack([sc.driver, sc.pstint, sc.start, sc.end, sc.laps], axis=1),
-            hovertemplate=f"<b>%{{customdata[0]}}</b> · stint %{{customdata[1]}} · {c}<br>laps %{{customdata[2]}}–"
-                          "%{customdata[3]} (%{customdata[4]} laps)<br>Click to compare<extra></extra>"))
-    rf = SSTOPS[(SSTOPS.track == track) & (SSTOPS.season == season) & (SSTOPS.kind == "red_flag") & SSTOPS.tyre_change]
+            customdata=np.stack([sc.driver, sc.pstint, sc.start, sc.end, sc.laps,
+                                 np.where(sc.new_tyres, "new tyres", "same tyres as before")], axis=1),
+            hovertemplate=f"<b>%{{customdata[0]}}</b> · stint %{{customdata[1]}} · {c} (%{{customdata[5]}})<br>"
+                          "laps %{customdata[2]}–%{customdata[3]} (%{customdata[4]} laps)<br>Click to compare"
+                          "<extra></extra>"))
+    rf = SSTOPS[(SSTOPS.track == track) & (SSTOPS.season == season) & (SSTOPS.kind == "red_flag")]
     rf = rf[rf.driver.isin(order)]
     if len(rf):
         fig.add_trace(go.Scatter(
-            x=rf.lap, y=rf.driver.map(label), mode="markers", name="Red-flag tyre swap",
+            x=rf.lap, y=rf.driver.map(label), mode="markers", name="Red-flag stop",
             marker=dict(symbol="diamond", size=9, color=F1_RED, line=dict(color=PAGE_BG, width=1)),
-            customdata=np.stack([rf.driver, rf.lap, rf.compound_before, rf.compound_after], axis=1),
+            customdata=np.stack([rf.driver, rf.lap, rf.compound_before, rf.compound_after,
+                                 np.where(rf.tyre_change, "tyres changed", "same tyres")], axis=1),
             hovertemplate="<b>%{customdata[0]}</b> · red flag after lap %{customdata[1]}<br>"
-                          "%{customdata[2]} → %{customdata[3]}<extra></extra>"))
+                          "%{customdata[2]} → %{customdata[3]} (%{customdata[4]})<extra></extra>"))
     last = s.groupby("driver").end.max()
     lead = int(last.max())                     # laps the winner completed
     for d in order:
@@ -1540,7 +1552,7 @@ if view == "strategy":
                         dd = wear["drivers"].get((d, c))
                         if dd is None:
                             continue
-                        for _, one in dd.groupby("pstint"):
+                        for _, one in dd.groupby("tset"):
                             drv_vals += [one.delta.min(), one.delta.max()]
                             fig.add_trace(go.Scatter(x=one.life, y=one.delta, mode="lines+markers", showlegend=False,
                                                      line=dict(color=drv_color[d], width=1.5), marker=dict(size=4),
@@ -1570,8 +1582,8 @@ if view == "strategy":
                            "their colours." + (" At Monaco, traffic and tyre management partly hide wear."
                                                            if track == "Monaco" else ""))
 
-        # ---- tyre stint strategies by driver (focused year)
-        st.markdown(f"**Tyre stint strategies by driver · {season}** <span style='color:{MUTED};font-size:0.85rem'>"
+        # ---- stint strategies by driver (focused year)
+        st.markdown(f"**Stint strategies by driver · {season}** <span style='color:{MUTED};font-size:0.85rem'>"
                     "· finishing order (P1 top) · click a driver to compare</span>", unsafe_allow_html=True,
                     help=HELP["stints"])
         if not has_focus:
@@ -1580,9 +1592,9 @@ if view == "strategy":
             fig = stint_figure(track, season, hl, tuple(drvs), tuple(drv_color.items()))
             st.plotly_chart(fig, key=f"stints_{st.session_state.strat_nonce}", on_select=on_stint_click,
                             selection_mode="points", width="stretch", config={"displayModeBar": False})
-            st.caption("A stint ends at every pit stop where the tyres were changed, red-flag tyre swaps included (◆). "
-                       "Drive-throughs and stop-go penalties don't split a stint. OUT = retired; +1 lap = finished a lap "
-                       "down (lapped cars stop when the leader takes the flag).")
+            st.caption("A stint ends at every pit stop, red-flag stops included (◆), whether or not the tyres were "
+                       "changed (hover a bar to see). OUT = retired; +1 lap = finished a lap down (lapped cars stop "
+                       "when the leader takes the flag).")
 
 
 st.caption("Data: all via FastF1. Race results through its Jolpica-F1 (Ergast) interface, lap/sector timing "
