@@ -25,7 +25,8 @@ data/pit_stops.csv     one row per pit stop, from FastF1's PitInTime (in-lap) an
                        that follows: track, season, driver, stop (1, 2, ...), lap (in-lap number),
                        pit_in_s, pit_out_s (session time, s), pit_lane_s (out - in: time from pit
                        entry to pit exit timing lines, stationary time included), compound_before,
-                       compound_after, tyre_change, under (green / sc / vsc / red: track status on
+                       compound_after, tyre_change (False when the car went back out on the same set:
+                       same compound, tyre life carrying on), under (green / sc / vsc / red: track status on
                        the in-lap), kind (stop; red_flag when the car came in during a red flag)
                        Pit entries with no exit (retired in the pits) and pit-lane starts are not
                        stops; they are flagged in race_laps (pit_in on the last lap / pit_out on lap 1).
@@ -85,6 +86,18 @@ def relative_compounds(compounds: pd.Series) -> dict[str, str]:
     return rel
 
 
+def tyre_changed(compound_in, life_in, stint_in, compound_out, life_out, stint_out) -> bool:
+    """Were the tyres changed at a stop? FastF1 starts a new Stint at almost every pit stop, even when the
+    car went back out on the same set (e.g. a safety-car stop or a drive-through). The same set shows up as
+    the same compound with its tyre life carrying on (out-lap life = in-lap life + 1); with no tyre life,
+    as the same compound and the same stint."""
+    if compound_in != compound_out:
+        return True
+    if pd.notna(life_in) and pd.notna(life_out):
+        return int(life_out) != int(life_in) + 1
+    return stint_in != stint_out
+
+
 def race_tables(session, track: str, season: int, date: str) -> tuple[pd.DataFrame, pd.DataFrame]:
     laps = session.laps
     clean = pick_clean(session)
@@ -128,10 +141,7 @@ def race_tables(session, track: str, season: int, date: str) -> tuple[pd.DataFra
                 "track": track, "season": season, "driver": drv, "lap": int(inlap.LapNumber),
                 "pit_in_s": inlap.PitInTime.total_seconds(), "pit_out_s": outlap.PitOutTime.total_seconds(),
                 "compound_before": before, "compound_after": after,
-                # a new stint number or a fresh / younger set means the tyres were changed
-                "tyre_change": bool(outlap.Stint != inlap.Stint or before != after
-                                    or (pd.notna(outlap.TyreLife) and pd.notna(inlap.TyreLife)
-                                        and outlap.TyreLife <= inlap.TyreLife)),
+                "tyre_change": tyre_changed(before, inlap.TyreLife, inlap.Stint, after, outlap.TyreLife, outlap.Stint),
                 "under": under, "kind": "red_flag" if under == "red" else "stop",
             })
     stops = pd.DataFrame(stops, columns=[c for c in STOP_COLS if c != "stop"])
@@ -184,6 +194,14 @@ def main() -> None:
             laps.append(pd.read_pickle(part.with_suffix(".laps.pkl")))
             stops.append(pd.read_pickle(part.with_suffix(".stops.pkl")))
     laps, stops = pd.concat(laps, ignore_index=True), pd.concat([s for s in stops if len(s)], ignore_index=True)
+    # re-derive tyre_change from the laps (in-lap and out-lap compound / tyre life), so parts saved by older
+    # versions of this script follow the current rule
+    key = ["track", "season", "driver", "lap"]
+    cols = key + ["compound", "tyre_life", "stint"]
+    inlap = stops[key].merge(laps[cols], on=key, how="left")
+    outlap = stops[key].assign(lap=stops.lap + 1).merge(laps[cols], on=key, how="left")
+    stops["tyre_change"] = [tyre_changed(*v) for v in zip(inlap.compound, inlap.tyre_life, inlap.stint,
+                                                          outlap.compound, outlap.tyre_life, outlap.stint)]
 
     def ordered(df, keys):
         df = df.assign(order=df.track.map(TRACKS.index))
