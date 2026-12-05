@@ -1560,10 +1560,9 @@ if view == "strategy":
                                                      hovertemplate=f"<b>{names.get(d, d)}</b> · tyre life %{{x}} "
                                                                    "(race lap %{customdata}): %{y:+.2f}s<extra></extra>"),
                                           row=1, col=i)
-                # the field's curves are clipped so one wild lap can't flatten them; picked drivers always fit
-                lo_y, hi_y = max(min(vals), -3.0), min(max(vals), 4.0)
-                if drv_vals:
-                    lo_y, hi_y = min(lo_y, min(drv_vals)), max(hi_y, max(drv_vals))
+                # the axis fits the field's median and 25th–75th band (already robust to one wild lap: across all
+                # races they stay within about −6 s … +7 s) and every picked driver's line
+                lo_y, hi_y = min(vals + drv_vals), max(vals + drv_vals)
                 pad = max(0.15, (hi_y - lo_y) * 0.08)
                 fig.update_yaxes(range=[lo_y - pad, hi_y + pad])
                 fig.update_annotations(font_size=12)
