@@ -659,6 +659,8 @@ if view == "grid":
     n_slots = 22 if season == 2026 else 20
     stats = grid_stats(track, GRID_SLOTS).reindex(range(1, n_slots + 1))
     seasons_grid = GRID.loc[GRID.track == track, "season"]
+    # count races, not seasons: double-headers (Austria 2020/21, Britain 2020) are two races in one season
+    n_races_grid = GRID.loc[GRID.track == track, "date"].nunique()
     # where the picked drivers started this race (grid 0 = pit lane, so no slot to mark)
     race_grid = GRID[(GRID.track == track) & (GRID.season == season)]
     # 2020/2021 had two races at some tracks (Austria, Britain); the lap data is from the first of them
@@ -870,7 +872,7 @@ if view == "grid":
         grid_note = " · 22-car grid" if n_slots > 20 else ""
         st.markdown(
             f"**{METRICS[metric]} by starting slot · {track}** · "
-            f"**All seasons ({seasons_grid.min()}–{seasons_grid.max()}, {seasons_grid.nunique()} races)** "
+            f"**All seasons ({seasons_grid.min()}–{seasons_grid.max()}, {n_races_grid} races)** "
             f"<span style='color:{MUTED}'>· darker = better{grid_note}</span>",
             unsafe_allow_html=True,
         )
