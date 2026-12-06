@@ -60,13 +60,18 @@ HELP = {
                 "top bar is the focused year for tyre wear and driver stints; the KPI boxes cover every season. Pit stops "
                 "count racing stops incl. drive-through / stop-go penalties, not red-flag stops. "
                 "Highlight a tyre to pick it out in all three charts.",
-    "composition": "Share of each season's clean race laps run on each compound. Click a colour to highlight that "
-                   "tyre everywhere; click it again to clear.",
-    "wear": "How much slower each lap on a set of tyres is than that set's first 3 laps, against the set's tyre "
-            "life (laps it has run, including any before the race), per compound, for the focused year. A pit "
-            "stop that doesn't change the tyres doesn't restart the set. Cars get faster as fuel burns, which hides tyre wear; the slider sets how much lap time "
-            "that is worth per lap (default 0.03 s/lap), and it's added back. The title gives the average wear per "
-            "10 laps.",
+    "composition": "Share of each season's clean race laps run on each compound. 2018's named compounds (Hypersoft … "
+                   "Hard) are mapped to each weekend's Soft / Medium / Hard so seasons compare like for like. Click a "
+                   "colour to highlight that tyre everywhere; click it again to clear.",
+    "wear": "How much slower each lap on a set of tyres is than that set's first 3 laps (0 s), against the set's "
+            "tyre life (laps it has run, including any before the race), per compound, for the focused year. Each set "
+            "is followed over its whole life: a pit stop that doesn't change the tyres (safety car, penalty) doesn't "
+            "restart it. Uses green-flag laps only (no lap 1, pit in/out laps, or laps under a safety car, VSC, "
+            "yellow or red flag) within 107 % of the driver's own best lap of the race. Cars get faster as fuel "
+            "burns, which hides tyre wear; the slider sets how much lap time that is worth per lap (default "
+            "0.03 s/lap), and it's added back. Line = median, band = 25th–75th percentile, where at least 3 sets "
+            "reached that tyre life; picked drivers are drawn in their colours. The title gives the average wear "
+            "per 10 laps.",
     "stints": "Each driver's stints in the focused year, in finishing order. A stint ends at every pit stop, "
               "including stops under a red flag (red diamond), even when the car went back out on the same tyres. Click a "
               "driver's bar to add or remove them from the comparison.",
@@ -524,8 +529,12 @@ count at the position they were classified in.
 **Sectors**: every circuit is split into three timed sectors. Comparing sector times
 shows where on the lap a driver gains or loses time.
 
-**Time distribution**: how lap or sector times are spread across the field. Only clean
-race laps are used (no lap 1, pit laps, safety-car laps or other slow laps).
+**Clean lap**: a normal racing lap at full speed. A lap doesn't count as clean if it's lap 1,
+a pit in or out lap, run under a safety car, virtual safety car (VSC), yellow or red flag,
+missing a sector time, or slower than 107% of the race's fastest lap.
+
+**Time distribution**: how lap or sector times are spread across the field, using clean
+race laps only.
     """,
     "Español": """
 **Posición de salida (Grid position)**: lugar desde el que parte un piloto. P1 (*pole position*)
@@ -541,9 +550,13 @@ terminadas en el top 3) por pilotos que salieron desde esa posición en este cir
 **Sectores (Sectors)**: cada circuito se divide en tres sectores cronometrados. Comparar
 los tiempos por sector muestra en qué parte de la vuelta un piloto gana o pierde tiempo.
 
+**Vuelta limpia (Clean lap)**: una vuelta normal de carrera a plena velocidad. No cuenta como
+limpia si es la vuelta 1, una vuelta de entrada o salida de boxes, si se corre con coche de
+seguridad, coche de seguridad virtual (VSC), bandera amarilla o roja, si le falta un tiempo de
+sector, o si es más lenta que el 107 % de la vuelta más rápida de la carrera.
+
 **Distribución de tiempos (Time distribution)**: cómo se distribuyen los tiempos de vuelta
-o sector en toda la parrilla. Solo se usan vueltas limpias (sin vuelta 1, paradas en boxes,
-coche de seguridad ni otras vueltas lentas).
+o sector en toda la parrilla, usando solo vueltas limpias.
     """,
     "中文": """
 **发车位 (Grid position)**：车手在正赛开始时的起跑位置。P1（*杆位 / pole position*）是
@@ -558,8 +571,11 @@ coche de seguridad ni otras vueltas lentas).
 **赛段 (Sectors)**：每条赛道都被划分为三个计时赛段。对比各赛段用时可以看出车手在单圈
 的哪一段拉开或损失了时间。
 
-**圈速分布 (Time distribution)**：全场车手单圈或赛段用时的分布情况。统计仅保留“干净
-圈”（已剔除第 1 圈、进出维修区、安全车及其他异常慢圈）。
+**干净圈 (Clean lap)**：以正常比赛速度完成的一圈。以下情况不计为干净圈：第 1 圈、进站圈或
+出站圈、在安全车、虚拟安全车 (VSC)、黄旗或红旗期间完成的圈、缺少赛段计时的圈，以及比
+本场最快圈慢 107% 以上的圈。
+
+**圈速分布 (Time distribution)**：全场车手单圈或赛段用时的分布情况，仅使用干净圈。
     """,
 }
 
@@ -800,8 +816,7 @@ if view == "grid":
         return fig
 
 
-    def rank_list_html(stats: pd.DataFrame, metric: str, selected: int,
-                       marks: dict[int, tuple[str, str]], n_slots: int = 20) -> str:
+    def rank_list_html(stats: pd.DataFrame, metric: str, selected: int, n_slots: int = 20) -> str:
         """Sorted grid slots: length-encoded mini bars for Win/Podium %, dot plot on 1..n_slots for Avg finish."""
         vals = stats[metric]
         norm = metric_norm(vals, metric)
@@ -815,8 +830,7 @@ if view == "grid":
             has = gp in places
             t = norm(v) if has else 0.0
             fill = seq_color(t) if has else "#5a5a57"
-            ring = (f"box-shadow:0 0 0 1.5px {marks[gp][1]};" if gp in marks
-                    else f"box-shadow:0 0 0 1.5px {F1_RED};" if gp == selected else "")
+            ring = f"box-shadow:0 0 0 1.5px {F1_RED};" if gp == selected else ""   # picked drivers: grid map only
             if metric == "finish":
                 # Dot plot on a true 1..n_slots scale (left = P1 better, right = back of grid)
                 pos = max(0.0, min(100.0, (v - 1) / max(n_slots - 1, 1) * 100)) if has else 0.0
@@ -867,7 +881,7 @@ if view == "grid":
                             on_select=on_grid_click, selection_mode="points", width="stretch",
                             config={"displayModeBar": False})
         with rc:   # the slots sorted best first, with length-encoded mini bars
-            st.markdown(rank_list_html(stats, metric, st.session_state.grid, marks, n_slots), unsafe_allow_html=True)
+            st.markdown(rank_list_html(stats, metric, st.session_state.grid, n_slots), unsafe_allow_html=True)
         if drvs:
             def start_note(d: str) -> str:
                 dot = f"<span style='color:{drv_color[d]}'>●</span> <b>{names[d]}</b>"
@@ -883,11 +897,6 @@ if view == "grid":
                         + " &nbsp;·&nbsp; ".join(start_note(d) for d in drvs) + "</span>", unsafe_allow_html=True)
         st.segmented_control("Colour the grid by", list(METRICS), key="metric", format_func=METRICS.get,
                              required=True, width="stretch")
-        st.markdown(
-            f"<span style='color:{MUTED};font-size:0.9em'>Corner <span style='color:{GAIN}'>●</span>+ / "
-            f"<span style='color:{LOSS}'>●</span>− = places a slot moves up or down when the "
-            f"grid is sorted by {METRICS[metric]} (ties keep grid order; blank = same place)</span>",
-            unsafe_allow_html=True)
 
     with g_right:
         gp = st.session_state.grid
@@ -914,8 +923,6 @@ if view == "grid":
                     with st.expander(f"Won from here ({len(winners)})", expanded=False):
                         st.caption(", ".join(f"{r.driver_name} ({r.season})"
                                              for r in winners.sort_values("season").itertuples()))
-                st.caption(f"Small sample (n = {int(row['races'])}): treat percentages with caution. Weather, "
-                           "crashes, safety cars and strategy also affect outcomes.")
 
 
 # --------------------------------------------------------------------------- 2. segment explorer
@@ -1312,9 +1319,7 @@ if view == "segment":
                 for d, g in sorted(gaps.items(), key=lambda kv: kv[1])), unsafe_allow_html=True)
         on_tyre = "" if tyre == "All" else f" on {tyre} tyres"
         st.caption(f"{int(fw.sum()):,} clean race laps{on_tyre} from {segment_laps(track, season, tyre).driver.nunique()} "
-                   "drivers (lap 1, pit in/out laps, "
-                   "laps under a safety car, VSC or yellow flag, and laps slower than 107% of the race's fastest lap "
-                   "are removed).")
+                   "drivers.")
 
     # NEW PLOT: Top 10 fastest drivers for the current track, season, segment, and tyre selection
     with d_right:
@@ -1431,11 +1436,9 @@ if view == "segment":
                 config={"displayModeBar": False},
             )
             if is_fast:
-                st.caption("Ranks each driver's single quickest clean time — shows peak speed, "
-                            "which can differ from consistent Median pace.")
+                st.caption("Ranks each driver's single quickest clean time.")
             else:
-                st.caption("Ranks each driver's typical (median) pace across clean laps — "
-                            "shows race consistency, so the quickest driver can differ from single-lap Fastest.")
+                st.caption("Ranks each driver's typical (median) pace across clean laps.")
         else:
             st.info("No clean laps on this selection.")
 
@@ -1513,8 +1516,6 @@ if view == "strategy":
                               yaxis=dict(title_text="% of clean laps", ticksuffix="%", range=[0, 100]))
             st.plotly_chart(fig, key=f"tyre_comp_{st.session_state.strat_nonce}", on_select=on_tyre_click,
                             selection_mode="points", width="stretch", config={"displayModeBar": False})
-            st.caption("Share of clean race laps on each compound. 2018's named compounds (Hypersoft … Hard) are mapped "
-                       "to each weekend's Soft / Medium / Hard so seasons compare like for like.")
 
         # ---- tyre wear vs tyre life (focused year), with an adjustable fuel-burn assumption
         with w_right:
@@ -1571,15 +1572,8 @@ if view == "strategy":
                 fig.update_layout(height=345, margin=dict(l=8, r=8, t=28, b=8), dragmode=False,
                                   paper_bgcolor="rgba(0,0,0,0)", plot_bgcolor="rgba(0,0,0,0)")
                 st.plotly_chart(fig, key="tyre_wear", width="stretch", config={"displayModeBar": False})
-                st.caption("Each set of tyres is followed over its whole life: a pit stop that doesn't change the "
-                           "tyres (safety car, penalty) doesn't restart it. Green-flag laps only, for the baseline and "
-                           "every point (no lap 1, pit in/out laps, laps under a safety car, VSC, yellow or red flag), "
-                           "and within 107 % of the driver's own best lap of the race. Each set starts at 0 s (mean of "
-                           f"its first 3 such laps). These graphs assume the car gets {fuel:.2f} s/lap quicker as fuel "
-                           "burns, so that is added back to show tyre wear alone. Line = median, band = 25th–75th "
-                           "percentile, where at least 3 sets reached that tyre life. Picked drivers are drawn in "
-                           "their colours." + (" At Monaco, traffic and tyre management partly hide wear."
-                                                           if track == "Monaco" else ""))
+                st.caption(f"Time lost on each set of tyres as it ages, assuming the car gets {fuel:.2f} s/lap "
+                           "quicker as fuel burns.")
 
         # ---- stint strategies by driver (focused year)
         st.markdown(f"**Stint strategies by driver · {season}** <span style='color:{MUTED};font-size:0.85rem'>"
