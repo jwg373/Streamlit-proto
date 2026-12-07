@@ -1141,13 +1141,22 @@ if view == "segment":
     k1.metric(f"{SECTORS[sector]} median", fmt_time(field_median, is_lap))
     k2.metric("Fastest clean lap" if is_lap else "Fastest sector",
               fmt_time(field_stat(track, season, col, "fastest", tyre), is_lap))
-    if gaps:
-        best = min(gaps, key=gaps.get)
-        gap = gaps[best]
-        # one value only, coloured green (faster) or red (slower) via the container's CSS key
+    if len(gaps) == 2:
+        # 2 drivers: head to head on median pace, value in the faster driver's colour
+        d1, d2 = list(gaps)
+        diff = gaps[d1] - gaps[d2]                     # < 0: d1 faster
+        quick = d1 if diff < 0 else d2
+        st.markdown(f"<style>.st-key-gap_h2h div[data-testid='stMetricValue'] {{ color: "
+                    f"{drv_color[quick] if round(diff, 3) else 'inherit'}; font-size: 1.35rem; }}</style>",
+                    unsafe_allow_html=True)
+        with k3.container(key="gap_h2h"):
+            st.metric(f"{d1} vs {d2} (median)",
+                      f"{quick} {abs(diff):.3f}s faster" if round(diff, 3) else "Equal")
+    elif gaps:
+        # 1 driver: vs the field median, one value coloured green (faster) or red (slower)
+        best, gap = next(iter(gaps.items()))
         with k3.container(key="gap_faster" if gap < 0 else "gap_slower"):
-            st.metric(f"{best} vs field (median)" if len(gaps) == 1 else f"Faster median: {best}",
-                      f"{abs(gap):.3f}s {'faster' if gap < 0 else 'slower'}")
+            st.metric(f"{best} vs field (median)", f"{abs(gap):.3f}s {'faster' if gap < 0 else 'slower'}")
     else:
         k3.metric("Driver vs field", "–")
 
