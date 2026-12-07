@@ -37,8 +37,9 @@ SECTOR_COLORS = {
 }
 ASPHALT, PAINT, MUTED = "#3b3b39", "#f4f4f0", "#898781"
 GAIN, LOSS = "#1a9e5c", "#d93a2b"   # faster / slower than the field
-# one colour per compared driver (neither is the field's blue); more than two curves gets too busy
-DRIVER_COLORS = ["#eb6834", "#d6336c"]
+# one colour per compared driver: violet + teal stay clear of the tyre (red/yellow/white), sector (pink/yellow/
+# sky blue) and field (blue) colours in both themes; more than two curves gets too busy
+DRIVER_COLORS = ["#8b5cf6", "#14b8a6"]
 MAX_DRIVERS = len(DRIVER_COLORS)
 MIN_CURVE_LAPS = 15      # fewer field laps than this on a tyre: bars only, no smoothed curve
 
@@ -621,7 +622,7 @@ names = {r.driver: r.driver_name for r in driver_opts.itertuples()}
 st.session_state.drivers = [d for d in st.session_state.drivers if d in labels][:MAX_DRIVERS]
 drvs = st.session_state.drivers
 # each driver keeps their colour while selected, so removing one doesn't recolour the others
-kept = {d: c for d, c in st.session_state.get("drv_colors", {}).items() if d in drvs}
+kept = {d: c for d, c in st.session_state.get("drv_colors", {}).items() if d in drvs and c in DRIVER_COLORS}
 free = [c for c in DRIVER_COLORS if c not in kept.values()]
 drv_color = {d: kept[d] if d in kept else free.pop(0) for d in drvs}
 st.session_state.drv_colors = drv_color
