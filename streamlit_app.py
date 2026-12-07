@@ -344,8 +344,6 @@ def strategy_kpis(track: str) -> dict:
     clean = laps[laps.is_clean].compound_rel.value_counts(normalize=True)
     fin_keys = set(zip(fin.season, fin.driver))
     fin_stints = stints[[k in fin_keys for k in zip(stints.season, stints.driver)]]
-    # retired = started but not classified as a finisher (crashes included); disqualified cars aren't retirements
-    retired = starters[~starters.status.map(is_finisher) & (starters.status != "Disqualified")]
     return {
         "span": yr_span(dates.index),
         "stops_std": fin.stops[~rule].mean(), "std_span": yr_span(fin.season[~rule]) if (~rule).any() else "",
@@ -354,7 +352,6 @@ def strategy_kpis(track: str) -> dict:
         "stops_by_season": fin.groupby("season").stops.mean().to_dict(),
         "tyre": clean.index[0] if len(clean) else "–", "tyre_pct": clean.iloc[0] * 100 if len(clean) else 0,
         "stint_med": fin_stints.laps.median(),
-        "retired": len(retired), "starters": len(starters),
     }
 
 
@@ -1487,9 +1484,33 @@ if view == "strategy":
             kpi_card("Median stint length", f"{k['stint_med']:.0f} laps",
                      f"Median laps per stint, finishers ({k['span']})")
         with k4:
-            pct = 100 * k["retired"] / k["starters"] if k["starters"] else 0
-            kpi_card("Retirements", f"{pct:.0f}% retired",
-                     f"{k['retired']} of {k['starters']} starters, crashes included ({k['span']})")
+            race_stops = SSTOPS.loc[
+                (SSTOPS.track == track)
+                & (SSTOPS.season == season)
+                & (SSTOPS.kind == "stop")
+            ]
+            first_pit_laps = race_stops.groupby("driver")["lap"].min()
+            median_first_pit = first_pit_laps.median()
+
+            kpi_card(
+                "Median first pit lap",
+                f"Lap {median_first_pit:g}" if pd.notna(median_first_pit) else "–",
+                f"{season} · {len(first_pit_laps)} drivers with a recorded stop",
+            )
+
+        # ---- stint strategies by driver (focused year)
+        st.markdown(f"**Stint strategies by driver · {season}** <span style='color:{MUTED};font-size:0.85rem'>"
+                    "· finishing order (P1 top) · click a driver to compare</span>", unsafe_allow_html=True,
+                    help=HELP["stints"])
+        if not has_focus:
+            st.info(no_strategy_msg(track, season))
+        else:
+            fig = stint_figure(track, season, hl, tuple(drvs), tuple(drv_color.items()))
+            st.plotly_chart(fig, key=f"stints_{st.session_state.strat_nonce}", on_select=on_stint_click,
+                            selection_mode="points", width="stretch", config={"displayModeBar": False})
+            st.caption("A stint ends at every pit stop, red-flag stops included (◆), whether or not the tyres were "
+                       "changed (hover a bar to see). OUT = retired; +1 lap = finished a lap down (lapped cars stop "
+                       "when the leader takes the flag).")
 
         w_left, w_right = st.columns([1, 1.45], gap="large")
         # ---- tyre composition over time (every season with strategy data at this track)
@@ -1583,19 +1604,6 @@ if view == "strategy":
                 st.caption(f"Time lost on each set of tyres as it ages, assuming the car gets {fuel:.2f} s/lap "
                            "quicker as fuel burns.")
 
-        # ---- stint strategies by driver (focused year)
-        st.markdown(f"**Stint strategies by driver · {season}** <span style='color:{MUTED};font-size:0.85rem'>"
-                    "· finishing order (P1 top) · click a driver to compare</span>", unsafe_allow_html=True,
-                    help=HELP["stints"])
-        if not has_focus:
-            st.info(no_strategy_msg(track, season))
-        else:
-            fig = stint_figure(track, season, hl, tuple(drvs), tuple(drv_color.items()))
-            st.plotly_chart(fig, key=f"stints_{st.session_state.strat_nonce}", on_select=on_stint_click,
-                            selection_mode="points", width="stretch", config={"displayModeBar": False})
-            st.caption("A stint ends at every pit stop, red-flag stops included (◆), whether or not the tyres were "
-                       "changed (hover a bar to see). OUT = retired; +1 lap = finished a lap down (lapped cars stop "
-                       "when the leader takes the flag).")
 
 
 st.caption("Data: all via FastF1. Race results through its Jolpica-F1 (Ergast) interface, lap/sector timing "
