@@ -127,12 +127,12 @@ if _state["version"] != _version:
 
 @st.cache_data
 def load_data():
-    names = ("grid_results", "track_map", "corners", "race_drivers")
+    names = ("grid_results", "track_map", "race_drivers")
     laps = pd.read_csv(DATA / "laps.csv.gz")
     return (*(pd.read_csv(DATA / f"{name}.csv") for name in names), laps)
 
 
-GRID, TRACK_MAP, CORNERS, RACE_DRIVERS, LAPS = load_data()
+GRID, TRACK_MAP, RACE_DRIVERS, LAPS = load_data()
 
 
 @st.cache_data
@@ -985,14 +985,14 @@ if view == "segment":
 
     def track_figure(track: str, sector: int) -> go.Figure:
         tm = TRACK_MAP[TRACK_MAP.track == track]
-        cn = CORNERS[CORNERS.track == track]
         fig = go.Figure()
         if tm.empty:
             fig.add_annotation(text="No track outline available", showarrow=False, font=dict(color=MUTED))
             fig.update_layout(height=360, xaxis=dict(visible=False), yaxis=dict(visible=False),
                               paper_bgcolor="rgba(0,0,0,0)", plot_bgcolor="rgba(0,0,0,0)")
             return fig
-        fig.add_trace(go.Scatter(x=tm.x, y=tm.y, mode="lines", hoverinfo="skip", showlegend=False,
+        loop = pd.concat([tm, tm.head(1)])     # back to the first point, so the outline has no gap at the start line
+        fig.add_trace(go.Scatter(x=loop.x, y=loop.y, mode="lines", hoverinfo="skip", showlegend=False,
                                  line=dict(color="rgba(137,135,129,.25)", width=16)))
         for s in (1, 2, 3):
             part = tm[tm.sector == s]
@@ -1027,10 +1027,6 @@ if view == "segment":
         side = "right" if sx < start.x else "left"          # text runs away from the track
         fig.add_annotation(x=sx, y=sy, text="Start / finish", showarrow=False, xanchor=side,
                            font=dict(size=11, color=F1_RED))
-        if not cn.empty:
-            spots = label_spots(xy, cn[["x", "y"]].to_numpy(float), span * 0.035)
-            fig.add_trace(go.Scatter(x=spots[:, 0], y=spots[:, 1], mode="text", text=cn.number, hoverinfo="skip",
-                                     showlegend=False, textfont=dict(size=10, color="#5f5d58")))
         pad = span * 0.1
         x_range = [min(xy[:, 0].min() - pad, sx - span * 0.3 if side == "right" else np.inf),
                    max(xy[:, 0].max() + pad, sx + span * 0.3 if side == "left" else -np.inf)]
@@ -1593,7 +1589,7 @@ if view == "strategy":
 
 
 st.caption("Data: all via FastF1. Race results through its Jolpica-F1 (Ergast) interface, lap/sector timing "
-           "and car positions from F1 live timing, track outline and corners from MultiViewer. Grid, maps and "
+           "and car positions from F1 live timing, track outline from MultiViewer. Grid, maps and "
            "every clean race lap are pre-built by `scripts/build_data.py`; every race lap and pit stop by "
            "`scripts/build_strategy.py`. Prototype for DS 511.")
 
