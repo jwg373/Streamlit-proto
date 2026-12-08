@@ -92,7 +92,6 @@ st.markdown(
         border-bottom: 3px solid {F1_RED}; }}
       h1.title {{ font-size: 1.9rem; margin: 0; }}
       .rule {{ border-top: 3px solid {F1_RED}; margin: 0.2rem 0 0.6rem; }}
-      .badge {{ background:{F1_RED}; color:#fff; border-radius:4px; padding:0 7px; margin-right:6px; font-size:0.85em; }}
       div[data-testid="stMetricValue"] {{ font-size: 1.6rem; }}
       .st-key-gap_faster div[data-testid="stMetricValue"] {{ color: {GAIN}; font-size: 1.35rem; }}
       .st-key-gap_slower div[data-testid="stMetricValue"] {{ color: {LOSS}; font-size: 1.35rem; }}
@@ -438,7 +437,7 @@ def hex_rgba(hex_color: str, alpha: float) -> str:
 # --------------------------------------------------------------------------- state
 DEFAULTS = {"track": "Monaco", "metric": "win", "grid": 1, "sector": 0, "drivers": [], "season": None,
             "tyre": "All", "hl_tyre": "All", "fuel": 0.03, "top10_mode": "fastest", "view": "grid"}
-VIEWS = {"grid": "1 · Grid Explorer", "segment": "2 · Segment Explorer", "strategy": "3 · Strategy Explorer"}
+VIEWS = {"grid": "Grid Explorer", "segment": "Segment Explorer", "strategy": "Strategy Explorer"}
 for k, v in DEFAULTS.items():
     st.session_state.setdefault(k, list(v) if isinstance(v, list) else v)
 st.session_state.setdefault("nonce", 0)          # bump to clear chart click selections
@@ -687,9 +686,10 @@ if view == "grid":
 
     st.markdown(
         "<span style='font-size:1.65rem;font-weight:700;line-height:1.2'>"
-        "<span class='badge'>1</span>Grid Explorer</span>",
+        f"{VIEWS['grid']}</span>",
         unsafe_allow_html=True, help=HELP["grid"], width="content",
     )
+    st.markdown("*How much does starting position influence race outcomes?*")
     metric = st.session_state.metric   # the selector itself sits under the grid map
 
 
@@ -929,9 +929,10 @@ if view == "grid":
 if view == "segment":
     st.markdown(
         "<span style='font-size:1.65rem;font-weight:700;line-height:1.2'>"
-        "<span class='badge'>2</span>Segment Explorer</span>",
+        f"{VIEWS['segment']}</span>",
         unsafe_allow_html=True, help=HELP["segment"], width="content",
     )
+    st.markdown("*Where are drivers gaining or losing time?*")
 
     # tyre filter options: the compounds used in this race, softest first, with lap counts
     race_all = race_laps(track, season)
@@ -1452,9 +1453,10 @@ if view == "segment":
 if view == "strategy":
     st.markdown(
         "<span style='font-size:1.65rem;font-weight:700;line-height:1.2'>"
-        "<span class='badge'>3</span>Strategy Explorer</span>",
+        f"{VIEWS['strategy']}</span>",
         unsafe_allow_html=True, help=HELP["strategy"], width="content",
     )
+    st.markdown("*How do tyre and pit-stop choices shape the race?*")
     strat_laps, stint_tbl = strategy_tables(track)
     if strat_laps.empty:
         st.info(f"No strategy data for {TRACK_LABEL[track]} yet.")
