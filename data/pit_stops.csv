@@ -5096,6 +5096,42 @@ Qatar,2021,VER,1,17,5283.444,5308.731,25.287,Medium,Hard,True,green,stop
 Qatar,2021,VER,2,41,7401.286,7426.412,25.126,Hard,Medium,True,green,stop
 Qatar,2021,VER,3,55,8640.184,8665.66,25.476,Medium,Soft,True,vsc,stop
 Qatar,2021,VET,1,26,6141.241,6166.971,25.73,Soft,Medium,True,green,stop
+Abu Dhabi,2026,ALB,1,15,4770.156,4791.103,20.947,Medium,Soft,True,green,stop
+Abu Dhabi,2026,ALB,2,42,7274.177,7302.361,28.184,Soft,Soft,True,green,stop
+Abu Dhabi,2026,ALO,1,15,4772.404,4794.104,21.7,Soft,Medium,True,green,stop
+Abu Dhabi,2026,ALO,2,37,6809.622,6831.03,21.408,Medium,Soft,True,vsc,stop
+Abu Dhabi,2026,ANT,1,15,4726.508,4749.475,22.967,Soft,Medium,True,green,stop
+Abu Dhabi,2026,ANT,2,31,6182.625,6203.723,21.098,Medium,Soft,True,green,stop
+Abu Dhabi,2026,BEA,1,21,5303.305,5326.66,23.355,Soft,Medium,True,green,stop
+Abu Dhabi,2026,BEA,2,38,6895.667,6917.663,21.996,Medium,Soft,True,vsc,stop
+Abu Dhabi,2026,BOR,1,15,4756.901,4779.215,22.314,Soft,Medium,True,green,stop
+Abu Dhabi,2026,BOR,2,30,6146.492,6169.174,22.682,Medium,Soft,True,green,stop
+Abu Dhabi,2026,CAM,1,24,5603.724,5626.074,22.35,Soft,Medium,True,green,stop
+Abu Dhabi,2026,CAM,2,41,7193.433,7215.476,22.043,Medium,Soft,True,green,stop
+Abu Dhabi,2026,COL,1,14,4679.368,4701.402,22.034,Medium,Hard,True,green,stop
+Abu Dhabi,2026,COL,2,34,6516.348,6538.664,22.316,Hard,Soft,True,green,stop
+Abu Dhabi,2026,GAS,1,16,4840.504,4868.529,28.025,Soft,Medium,True,green,stop
+Abu Dhabi,2026,HAD,1,15,4731.224,4753.26,22.036,Soft,Medium,True,green,stop
+Abu Dhabi,2026,HAD,2,35,6558.992,6580.909,21.917,Medium,Soft,True,green,stop
+Abu Dhabi,2026,HAM,1,16,4827.169,4848.508,21.339,Soft,Medium,True,green,stop
+Abu Dhabi,2026,HAM,2,36,6643.713,6665.348,21.635,Medium,Soft,True,green,stop
+Abu Dhabi,2026,HUL,1,20,5215.322,5236.955,21.633,Soft,Medium,True,green,stop
+Abu Dhabi,2026,HUL,2,38,6897.045,6918.664,21.619,Medium,Soft,True,vsc,stop
+Abu Dhabi,2026,LAW,1,22,5398.917,5420.442,21.525,Soft,Medium,True,green,stop
+Abu Dhabi,2026,LEC,1,21,5285.722,5307.805,22.083,Soft,Medium,True,green,stop
+Abu Dhabi,2026,LEC,2,38,6841.442,6862.675,21.233,Medium,Soft,True,vsc,stop
+Abu Dhabi,2026,NOR,1,31,6181.408,6202.395,20.987,Soft,Medium,True,green,stop
+Abu Dhabi,2026,PER,1,16,4891.069,4913.404,22.335,Medium,Soft,True,green,stop
+Abu Dhabi,2026,PER,2,37,6875.563,6897.734,22.171,Soft,Soft,True,vsc,stop
+Abu Dhabi,2026,PIA,1,34,6447.16,6468.345,21.185,Soft,Medium,True,green,stop
+Abu Dhabi,2026,RUS,1,19,5091.489,5112.637,21.148,Soft,Medium,True,green,stop
+Abu Dhabi,2026,RUS,2,32,6275.672,6298.227,22.555,Medium,Soft,True,green,stop
+Abu Dhabi,2026,SAI,1,18,5038.958,5063.082,24.124,Soft,Medium,True,green,stop
+Abu Dhabi,2026,SAI,2,34,6520.033,6541.543,21.51,Medium,Soft,True,green,stop
+Abu Dhabi,2026,STR,1,23,5511.871,5539.229,27.358,Soft,Medium,True,green,stop
+Abu Dhabi,2026,STR,2,36,6721.757,6746.631,24.874,Medium,Soft,True,green,stop
+Abu Dhabi,2026,VER,1,14,4639.056,4660.557,21.501,Soft,Medium,True,green,stop
+Abu Dhabi,2026,VER,2,34,6456.881,6478.757,21.876,Medium,Soft,True,green,stop
 Abu Dhabi,2025,ALB,1,8,4235.232,4256.84,21.608,Soft,Hard,True,green,stop
 Abu Dhabi,2025,ALB,2,33,6509.894,6531.506,21.612,Hard,Medium,True,green,stop
 Abu Dhabi,2025,ALO,1,16,4948.853,4972.211,23.358,Medium,Hard,True,green,stop
