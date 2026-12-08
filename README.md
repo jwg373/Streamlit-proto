@@ -20,7 +20,7 @@ The app never calls FastF1 itself, so it needs no credentials and loads instantl
 |---|---|---|
 | Grid slot + finish for every driver at each circuit (2000–2026) | Jolpica-F1 (Ergast) interface | `data/grid_results.csv` |
 | Every clean race lap with sector times, tyre compound and tyre age (2018–2026) | F1 live timing | `data/laps.csv.gz`, plus `data/race_drivers.csv` for names and teams |
-| Track outline split into timing sectors | MultiViewer outline + car positions at the sector split times, oriented like formula1.com's circuit maps | `data/track_map.csv`, `data/corners.csv` |
+| Track outline split into timing sectors | MultiViewer outline + car positions at the sector split times, oriented like formula1.com's circuit maps | `data/track_map.csv` |
 
 The track list (app name, Jolpica circuit id) lives in `TRACK_INFO` in `f1data.py`.
 

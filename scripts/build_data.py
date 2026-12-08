@@ -18,7 +18,7 @@ Sources (all FastF1)
 --------------------
 * Race results / grid slots / race dates: FastF1's Jolpica-F1 (Ergast) interface.
 * Lap and sector times, car positions: FastF1 timing (2018 onward).
-* Track outline, rotation + corner numbers: FastF1's MultiViewer interface (fastf1.mvapi).
+* Track outline + rotation: FastF1's MultiViewer interface (fastf1.mvapi).
 
 Outputs
 -------
@@ -28,7 +28,6 @@ data/laps.csv.gz       every clean race lap, 2018 onward: track, season, driver,
                        that set). The app's field and driver distributions
 data/race_drivers.csv  who set clean laps in each race: name, team (fills the driver picker)
 data/track_map.csv     track outline (x, y), tagged by timing sector
-data/corners.csv       corner numbers and positions for map labels
 
 The app itself never talks to FastF1: everything it shows is pre-built here, so it needs
 no credentials and loads instantly.
@@ -304,7 +303,7 @@ def track_maps(races: pd.DataFrame, tracks: list[str]):
     sector 2 split times, over the REF_LAPS fastest clean laps, with each lap's position timestamps
     first lined up on the start/finish line (some sessions' position data runs off the lap timing,
     by up to ~20 s at Sepang 2026)."""
-    map_out, corners_out = [], []
+    map_out = []
     for track in tracks:
         for r in races[races.track == track].itertuples():     # newest first
             try:
@@ -384,20 +383,11 @@ def track_maps(races: pd.DataFrame, tracks: list[str]):
             xy = rotate(outline[order], rot)
             map_out.append(pd.DataFrame({"track": track, "season": r.season, "x": xy[:, 0], "y": xy[:, 1],
                                          "sector": sector}))
-            if mv is not None:
-                cn = pd.DataFrame(mv["corners"])
-                cxy = rotate(np.c_[[c["trackPosition"]["x"] for c in mv["corners"]],
-                                   [c["trackPosition"]["y"] for c in mv["corners"]]], rot)
-                letters = cn["letter"].fillna("") if "letter" in cn else ""
-                corners_out.append(pd.DataFrame({"track": track, "number": cn["number"].astype(str) + letters,
-                                                 "x": cxy[:, 0], "y": cxy[:, 1]}))
             log.info("map %s: %s outline (%d points), rotation %.0f, sectors from %s %d laps "
                      "(spread %.1f%% of a lap, %s)", track, source, n, rot, r.season, len(good), spread * 100, note)
             break
     empty_map = pd.DataFrame(columns=["track", "season", "x", "y", "sector"])
-    empty_cn = pd.DataFrame(columns=["track", "number", "x", "y"])
-    return (pd.concat(map_out, ignore_index=True) if map_out else empty_map,
-            pd.concat(corners_out, ignore_index=True) if corners_out else empty_cn)
+    return pd.concat(map_out, ignore_index=True) if map_out else empty_map
 
 
 def write_merged(name: str, new: pd.DataFrame, replaced_tracks: set[str]) -> None:
@@ -467,10 +457,9 @@ def main() -> None:
             print("No lap data for:", ", ".join(f"{t} {s}" for t, s in missing))
 
     if args.only in (None, "map"):
-        track_map, corners = track_maps(races, tracks)
+        track_map = track_maps(races, tracks)
         built = set(track_map.track)
         write_merged("track_map", track_map, built)
-        write_merged("corners", corners, built)
         missing = [t for t in tracks if t not in built]
         if missing:
             print("\nNo new outline this run for:", ", ".join(missing))
