@@ -355,6 +355,28 @@ Abu Dhabi,2025,2025-12-07,HAD,Isack Hadjar,RB F1 Team,9,17,Lapped
 Abu Dhabi,2025,2025-12-07,LAW,Liam Lawson,RB F1 Team,13,18,Lapped
 Abu Dhabi,2025,2025-12-07,GAS,Pierre Gasly,Alpine F1 Team,19,19,Lapped
 Abu Dhabi,2025,2025-12-07,COL,Franco Colapinto,Alpine F1 Team,20,20,Lapped
+Abu Dhabi,2026,2026-12-06,VER,Max Verstappen,Red Bull,4,1,Finished
+Abu Dhabi,2026,2026-12-06,PIA,Oscar Piastri,McLaren,5,2,Finished
+Abu Dhabi,2026,2026-12-06,ANT,Andrea Kimi Antonelli,Mercedes,2,3,Finished
+Abu Dhabi,2026,2026-12-06,RUS,George Russell,Mercedes,3,4,Finished
+Abu Dhabi,2026,2026-12-06,NOR,Lando Norris,McLaren,7,5,Finished
+Abu Dhabi,2026,2026-12-06,HAM,Lewis Hamilton,Ferrari,6,6,Finished
+Abu Dhabi,2026,2026-12-06,LEC,Charles Leclerc,Ferrari,8,7,Finished
+Abu Dhabi,2026,2026-12-06,HAD,Isack Hadjar,Red Bull,1,8,Finished
+Abu Dhabi,2026,2026-12-06,GAS,Pierre Gasly,Alpine F1 Team,11,9,Finished
+Abu Dhabi,2026,2026-12-06,BEA,Oliver Bearman,Haas F1 Team,14,10,Finished
+Abu Dhabi,2026,2026-12-06,COL,Franco Colapinto,Alpine F1 Team,13,11,Finished
+Abu Dhabi,2026,2026-12-06,HUL,Nico Hülkenberg,Audi,12,12,Finished
+Abu Dhabi,2026,2026-12-06,LAW,Liam Lawson,RB F1 Team,10,13,Finished
+Abu Dhabi,2026,2026-12-06,SAI,Carlos Sainz,Williams,15,14,Lapped
+Abu Dhabi,2026,2026-12-06,CAM,Rafael Camara,Haas F1 Team,18,15,Lapped
+Abu Dhabi,2026,2026-12-06,ALO,Fernando Alonso,Aston Martin,19,16,Lapped
+Abu Dhabi,2026,2026-12-06,ALB,Alexander Albon,Williams,17,17,Lapped
+Abu Dhabi,2026,2026-12-06,STR,Lance Stroll,Aston Martin,20,18,Lapped
+Abu Dhabi,2026,2026-12-06,PER,Sergio Pérez,Cadillac F1 Team,22,19,Lapped
+Abu Dhabi,2026,2026-12-06,BOR,Gabriel Bortoleto,Audi,16,20,Retired
+Abu Dhabi,2026,2026-12-06,BOT,Valtteri Bottas,Cadillac F1 Team,21,21,Retired
+Abu Dhabi,2026,2026-12-06,LIN,Arvid Lindblad,RB F1 Team,9,22,Retired
 Austin,2012,2012-11-18,HAM,Lewis Hamilton,McLaren,2,1,Finished
 Austin,2012,2012-11-18,VET,Sebastian Vettel,Red Bull,1,2,Finished
 Austin,2012,2012-11-18,ALO,Fernando Alonso,Ferrari,7,3,Finished
@@ -6589,6 +6611,28 @@ Las Vegas,2025,2025-11-23,BOR,Gabriel Bortoleto,Sauber,18,17,Retired
 Las Vegas,2025,2025-11-23,STR,Lance Stroll,Aston Martin,12,18,Retired
 Las Vegas,2025,2025-11-23,NOR,Lando Norris,McLaren,1,19,Disqualified
 Las Vegas,2025,2025-11-23,PIA,Oscar Piastri,McLaren,5,20,Disqualified
+Las Vegas,2026,2026-11-22,VER,Max Verstappen,Red Bull,1,1,Finished
+Las Vegas,2026,2026-11-22,NOR,Lando Norris,McLaren,3,2,Finished
+Las Vegas,2026,2026-11-22,PIA,Oscar Piastri,McLaren,17,3,Finished
+Las Vegas,2026,2026-11-22,ANT,Andrea Kimi Antonelli,Mercedes,6,4,Finished
+Las Vegas,2026,2026-11-22,GAS,Pierre Gasly,Alpine F1 Team,8,5,Finished
+Las Vegas,2026,2026-11-22,COL,Franco Colapinto,Alpine F1 Team,9,6,Finished
+Las Vegas,2026,2026-11-22,HAM,Lewis Hamilton,Ferrari,11,7,Finished
+Las Vegas,2026,2026-11-22,SAI,Carlos Sainz,Williams,20,8,Finished
+Las Vegas,2026,2026-11-22,RUS,George Russell,Mercedes,2,9,Finished
+Las Vegas,2026,2026-11-22,LEC,Charles Leclerc,Ferrari,10,10,Finished
+Las Vegas,2026,2026-11-22,HUL,Nico Hülkenberg,Audi,12,11,Finished
+Las Vegas,2026,2026-11-22,BOR,Gabriel Bortoleto,Audi,13,12,Finished
+Las Vegas,2026,2026-11-22,BEA,Oliver Bearman,Haas F1 Team,22,13,Finished
+Las Vegas,2026,2026-11-22,LAW,Liam Lawson,RB F1 Team,7,14,Finished
+Las Vegas,2026,2026-11-22,HAD,Isack Hadjar,Red Bull,4,15,Finished
+Las Vegas,2026,2026-11-22,CAM,Rafael Camara,Haas F1 Team,15,16,Finished
+Las Vegas,2026,2026-11-22,STR,Lance Stroll,Aston Martin,21,17,Finished
+Las Vegas,2026,2026-11-22,BOT,Valtteri Bottas,Cadillac F1 Team,19,18,Finished
+Las Vegas,2026,2026-11-22,ALO,Fernando Alonso,Aston Martin,18,19,Retired
+Las Vegas,2026,2026-11-22,LIN,Arvid Lindblad,RB F1 Team,5,20,Retired
+Las Vegas,2026,2026-11-22,PER,Sergio Pérez,Cadillac F1 Team,16,21,Retired
+Las Vegas,2026,2026-11-22,ALB,Alexander Albon,Williams,14,22,Did not start
 Madrid,2026,2026-09-13,ANT,Andrea Kimi Antonelli,Mercedes,2,1,Finished
 Madrid,2026,2026-09-13,VER,Max Verstappen,Red Bull,3,2,Finished
 Madrid,2026,2026-09-13,NOR,Lando Norris,McLaren,1,3,Finished
@@ -8099,6 +8143,28 @@ Qatar,2025,2025-11-30,STR,Lance Stroll,Aston Martin,18,17,Retired
 Qatar,2025,2025-11-30,HAD,Isack Hadjar,RB F1 Team,6,18,Retired
 Qatar,2025,2025-11-30,BEA,Oliver Bearman,Haas F1 Team,13,19,Retired
 Qatar,2025,2025-11-30,HUL,Nico Hülkenberg,Sauber,11,20,Retired
+Qatar,2026,2026-11-29,ANT,Andrea Kimi Antonelli,Mercedes,2,1,Finished
+Qatar,2026,2026-11-29,RUS,George Russell,Mercedes,1,2,Finished
+Qatar,2026,2026-11-29,PIA,Oscar Piastri,McLaren,4,3,Finished
+Qatar,2026,2026-11-29,VER,Max Verstappen,Red Bull,6,4,Finished
+Qatar,2026,2026-11-29,NOR,Lando Norris,McLaren,3,5,Finished
+Qatar,2026,2026-11-29,HAM,Lewis Hamilton,Ferrari,9,6,Finished
+Qatar,2026,2026-11-29,LEC,Charles Leclerc,Ferrari,7,7,Finished
+Qatar,2026,2026-11-29,HAD,Isack Hadjar,Red Bull,5,8,Finished
+Qatar,2026,2026-11-29,LAW,Liam Lawson,RB F1 Team,10,9,Lapped
+Qatar,2026,2026-11-29,BOR,Gabriel Bortoleto,Audi,13,10,Lapped
+Qatar,2026,2026-11-29,BEA,Oliver Bearman,Haas F1 Team,11,11,Lapped
+Qatar,2026,2026-11-29,HUL,Nico Hülkenberg,Audi,15,12,Lapped
+Qatar,2026,2026-11-29,COL,Franco Colapinto,Alpine F1 Team,14,13,Lapped
+Qatar,2026,2026-11-29,GAS,Pierre Gasly,Alpine F1 Team,12,14,Lapped
+Qatar,2026,2026-11-29,SAI,Carlos Sainz,Williams,16,15,Lapped
+Qatar,2026,2026-11-29,CAM,Rafael Camara,Haas F1 Team,18,16,Lapped
+Qatar,2026,2026-11-29,ALB,Alexander Albon,Williams,17,17,Lapped
+Qatar,2026,2026-11-29,PER,Sergio Pérez,Cadillac F1 Team,22,18,Lapped
+Qatar,2026,2026-11-29,BOT,Valtteri Bottas,Cadillac F1 Team,21,19,Lapped
+Qatar,2026,2026-11-29,ALO,Fernando Alonso,Aston Martin,19,20,Retired
+Qatar,2026,2026-11-29,STR,Lance Stroll,Aston Martin,20,21,Retired
+Qatar,2026,2026-11-29,LIN,Arvid Lindblad,RB F1 Team,8,22,Retired
 Singapore,2008,2008-09-28,ALO,Fernando Alonso,Renault,15,1,Finished
 Singapore,2008,2008-09-28,ROS,Nico Rosberg,Williams,8,2,Finished
 Singapore,2008,2008-09-28,HAM,Lewis Hamilton,McLaren,2,3,Finished
