@@ -65,14 +65,14 @@ HELP = {
                    "Hard) are mapped to each weekend's Soft / Medium / Hard so seasons compare like for like. Click a "
                    "colour to highlight that tyre everywhere; click it again to clear.",
     "wear": "How much slower each lap on a set of tyres is than that set's first 3 laps (0 s), against the set's "
-            "tyre life (laps it has run, including any before the race), per compound, for the focused year. Each set "
-            "is followed over its whole life: a pit stop that doesn't change the tyres (safety car, penalty) doesn't "
-            "restart it. Uses green-flag laps only (no lap 1, pit in/out laps, or laps under a safety car, VSC, "
-            "yellow or red flag) within 107 % of the driver's own best lap of the race. Cars get faster as fuel "
-            "burns, which hides tyre wear; the slider sets how much lap time that is worth per lap (default "
-            "0.03 s/lap), and it's added back. Line = median, band = 25th–75th percentile, where at least 3 sets "
-            "reached that tyre life; picked drivers are drawn in their colours. The title gives the average wear "
-            "per 10 laps.",
+            "tyre life (laps it has run, including any before the race), per compound, for the focused year. "
+            "Stints are split into two curves inside each panel: coloured = sets fitted after a pit stop (real tyre "
+            "wear; rated once at least 5 stints contribute) and grey = sets from the race start (whose early laps "
+            "mostly reflect opening traffic clearing). Uses green-flag laps only (no lap 1, pit in/out laps, or laps "
+            "under a safety car, VSC, yellow or red flag) within 107 % of the driver's own best lap of the race. "
+            "Switch between Fuel-corrected (adding back the fuel-burn gain, default 0.03 s/lap) and Raw stopwatch "
+            "times. Lines show the median where at least 3 cars reached that tyre life; picked drivers appear as "
+            "markers (filled = after a stop, hollow = race start).",
     "stints": "Each driver's stints in the focused year, in finishing order. A stint ends at every pit stop, "
               "including stops under a red flag (red diamond), even when the car went back out on the same tyres. Click a "
               "driver's bar to add or remove them from the comparison.",
@@ -277,14 +277,16 @@ def strategy_tables(track: str) -> tuple[pd.DataFrame, pd.DataFrame]:
 # laps the wear chart uses: green-flag racing laps within 107 % of the driver's own best of the race. The
 # race-wide 107 % cut of the clean laps would drop exactly the slow laps on worn tyres.
 WEAR_CUT = 1.07
+MIN_WEAR_STINTS = 5   # minimum after-stop stints required to publish a compound's headline wear rate
 
 
 @st.cache_data
 def wear_curves(track: str, season: int, fuel: float) -> dict:
-    """Tyre wear per dry compound over the whole life of each set of tyres: every lap on a set relative to the
-    mean of its first 3 usable laps, against the set's tyre life. A pit stop on the same set (safety car,
-    penalty) doesn't restart it. `fuel` s/lap is added back for every lap since the set was fitted."""
-    laps, stints = strategy_tables(track)
+    """Tyre wear per dry compound over the whole life of each set of tyres, split between sets fitted after a
+    pit stop (`tset > 1`, real tyre wear) and sets from the race start (`tset == 1`, where opening traffic
+    clearing dominates early laps). Every lap is relative to the mean of that set's first 3 usable laps;
+    `fuel` s/lap is added back for every lap since the set was fitted (0.0 for raw stopwatch pace)."""
+    laps, _ = strategy_tables(track)
     r = laps[(laps.season == season) & laps.compound_rel.isin(["Soft", "Medium", "Hard"])]
     green = (r.lap > 1) & ~r.pit_in & ~r.pit_out & (r.track_status == "1") & r.lap_time.notna() \
         & r.s1.notna() & r.s2.notna() & r.s3.notna() & r.tyre_life.notna()
@@ -298,17 +300,57 @@ def wear_curves(track: str, season: int, fuel: float) -> dict:
     r["t_adj"] = r.lap_time + fuel * (r.lap - r.start)
     g = r.groupby(["driver", "tset"]).t_adj
     r["delta"] = r.t_adj - g.transform(lambda s: s.iloc[:3].mean())
-    r = r[g.transform("size") >= 5]            # too few laps on the set to show wear
-    out = {"curves": {}, "titles": {}, "drivers": {}}
-    for c, rc in r.groupby("compound_rel"):
-        a = rc.groupby("life").delta.agg(med="median", q25=lambda x: x.quantile(0.25),
-                                         q75=lambda x: x.quantile(0.75), n="size").reset_index()
-        out["curves"][c] = a[a.n >= 3]
-        if len(out["curves"][c]) >= 5:         # a wear rate only where there's a curve to back it
-            slope = np.polyfit(rc.life, rc.delta, 1)[0] * 10
-            out["titles"][c] = f"<b>{c}</b> · {slope:+.2f}s / 10 laps"
-    out["drivers"] = {k: v[["tset", "life", "lap", "delta"]] for k, v in r.groupby(["driver", "compound_rel"])}
+    r = r[g.transform("size") >= 5].copy()     # too few laps on the set to show wear
+    r["stint_type"] = np.where(r.tset == 1, "race_start", "after_stop")
+
+    out = {"panels": {}, "drivers": {}}
+    for c in ("Soft", "Medium", "Hard"):
+        rc = r[r.compound_rel == c]
+        panel = {}
+        for kind in ("after_stop", "race_start"):
+            sub = rc[rc.stint_type == kind]
+            n_stints = int(sub[["driver", "tset"]].drop_duplicates().shape[0])
+            if len(sub):
+                agg = sub.groupby("life").delta.agg(med="median", n="size").reset_index()
+                curve = agg[agg.n >= 3]
+            else:
+                curve = pd.DataFrame(columns=["life", "med", "n"])
+            panel[kind] = {"curve": curve, "n_stints": n_stints}
+        af = panel["after_stop"]
+        panel["slope"] = (
+            float(np.polyfit(af["curve"].life, af["curve"].med, 1)[0] * 10)
+            if af["n_stints"] >= MIN_WEAR_STINTS and len(af["curve"]) >= 5
+            else None
+        )
+        out["panels"][c] = panel
+    out["drivers"] = {
+        k: v[["tset", "stint_type", "life", "lap", "delta"]]
+        for k, v in r.groupby(["driver", "compound_rel"])
+    }
     return out
+
+
+def wear_headline(panels: dict, season: int, raw: bool) -> str:
+    """Short dynamic takeaway summarising rated after-a-stop compound wear for the focused race."""
+    rated = [(c, p["slope"], p["after_stop"]["n_stints"])
+             for c, p in panels.items() if p["slope"] is not None]
+    prefix = "Without fuel correction, after a pit stop" if raw else "After a pit stop"
+    if len(rated) >= 2:
+        hi_c, hi_s, _ = max(rated, key=lambda x: x[1])
+        lo_c, lo_s, _ = min(rated, key=lambda x: x[1])
+        if hi_s > 0.15 and lo_s > 0.05 and hi_s / lo_s >= 1.4:
+            ratio = hi_s / lo_s
+            ratio_txt = f"{ratio:.1f}×" if ratio < 9.5 else f"{ratio:.0f}×"
+            return f"{prefix}, {hi_c}s lose {hi_s:.1f} s per 10 laps — {ratio_txt} faster than {lo_c}s."
+        if hi_s > 0.15:
+            return f"{prefix}, {hi_c}s wear fastest ({hi_s:+.1f} s / 10 laps vs {lo_c}s at {lo_s:+.1f} s)."
+        return f"{prefix}, pace stays flat across rated compounds ({hi_c}s {hi_s:+.1f} s, {lo_c}s {lo_s:+.1f} s / 10 laps)."
+    if len(rated) == 1:
+        c, s, n = rated[0]
+        if s > 0.1:
+            return f"{prefix}, {c}s lose {s:.1f} s per 10 laps ({n} stints); other compounds had too few post-stop stints to rate."
+        return f"{prefix}, {c}s average {s:+.1f} s per 10 laps ({n} stints); other compounds had too few post-stop stints to rate."
+    return f"Too few dry post-stop stints (need {MIN_WEAR_STINTS}+) to rate compound wear in {season}."
 
 
 def is_finisher(status) -> bool:
@@ -436,7 +478,8 @@ def hex_rgba(hex_color: str, alpha: float) -> str:
 
 # --------------------------------------------------------------------------- state
 DEFAULTS = {"track": "Monaco", "metric": "win", "grid": 1, "sector": 0, "drivers": [], "season": None,
-            "tyre": "All", "hl_tyre": "All", "fuel": 0.03, "top10_mode": "fastest", "view": "grid"}
+            "tyre": "All", "hl_tyre": "All", "fuel": 0.03, "wear_mode": "corrected", "show_race_start": True,
+            "top10_mode": "fastest", "view": "grid"}
 VIEWS = {"grid": "Grid Explorer", "segment": "Segment Explorer", "strategy": "Strategy Explorer"}
 for k, v in DEFAULTS.items():
     st.session_state.setdefault(k, list(v) if isinstance(v, list) else v)
@@ -444,7 +487,7 @@ st.session_state.setdefault("nonce", 0)          # bump to clear chart click sel
 st.session_state.setdefault("strat_nonce", 0)    # same, for the Strategy Explorer charts
 # Only the chosen view is drawn, and Streamlit forgets the value of a widget that isn't drawn in a run.
 # Saving these back each run keeps every view's settings while another view is showing.
-for _k in ("metric", "sector", "tyre", "hl_tyre", "fuel", "top10_mode"):
+for _k in ("metric", "sector", "tyre", "hl_tyre", "fuel", "wear_mode", "show_race_start", "top10_mode"):
     st.session_state[_k] = st.session_state[_k]
 
 
@@ -1514,97 +1557,364 @@ if view == "strategy":
                        "changed (hover a bar to see). OUT = retired; +1 lap = finished a lap down (lapped cars stop "
                        "when the leader takes the flag).")
 
-        w_left, w_right = st.columns([1, 1.45], gap="large")
-        # ---- tyre composition over time (every season with strategy data at this track)
-        with w_left:
-            st.markdown(f"**Tyre composition over time** <span style='color:{MUTED};font-size:0.85rem'>"
-                        "· click a tyre to highlight</span>", unsafe_allow_html=True, help=HELP["composition"])
-            cl = strat_laps[strat_laps.is_clean]
-            comp = (cl.groupby(["season", "compound_rel"]).size().unstack(fill_value=0)
-                    .reindex(columns=[c for c in TYRE_ORDER if c in set(cl.compound_rel)], fill_value=0))
-            yrs = list(range(int(comp.index.min()), int(comp.index.max()) + 1))
-            comp = comp.reindex(yrs, fill_value=0)              # seasons with no race stay as empty slots
-            comp_pct = comp.div(comp.sum(axis=1).replace(0, np.nan), axis=0) * 100
-            fig = go.Figure()
-            for c in comp_pct.columns:
-                fig.add_trace(go.Bar(x=[str(s) for s in yrs], y=comp_pct[c], name=c, marker_color=TYRE_COLORS[c],
-                                     marker_line=dict(color=TYRE_EDGE, width=0.6),
-                                     opacity=1 if hl in ("All", c) else 0.25,
-                                     customdata=np.stack([[c] * len(yrs), comp[c].to_numpy()], axis=1),
-                                     hovertemplate="%{x} · <b>%{customdata[0]}</b>: %{y:.0f}% "
-                                                   "(%{customdata[1]} laps)<extra></extra>"))
-            for i, s in enumerate(yrs):
-                if comp.loc[s].sum() == 0:      # x is the category's position (a "2020" string would be read as 2020)
-                    empty_lbl = "no<br>race" if race_laps(track, s).empty else "no tyre<br>data"
-                    fig.add_annotation(x=i, y=8, text=empty_lbl, showarrow=False, font=dict(size=10, color=MUTED))
-            fig.update_layout(height=400, margin=dict(l=8, r=8, t=8, b=8), barmode="stack", dragmode=False,
-                              clickmode="event+select", legend=dict(orientation="h", yanchor="bottom", y=1.0, x=0),
-                              paper_bgcolor="rgba(0,0,0,0)", plot_bgcolor="rgba(0,0,0,0)",
-                              xaxis=dict(type="category", title_text="Season →", tickmode="array",
-                                         tickvals=[str(s) for s in yrs],
-                                         ticktext=[f"<b style='color:{F1_RED}'>{s}</b>" if s == season else str(s)
-                                                   for s in yrs]),
-                              yaxis=dict(title_text="% of clean laps", ticksuffix="%", range=[0, 100]))
-            st.plotly_chart(fig, key=f"tyre_comp_{st.session_state.strat_nonce}", on_select=on_tyre_click,
-                            selection_mode="points", width="stretch", config={"displayModeBar": False})
+        # ---- tyre wear vs tyre life (focused year): split after-a-stop vs race-start stints
+        st.markdown(f"**Tyre wear vs tyre life · {season}**", help=HELP["wear"])
+        if not has_focus:
+            st.info(no_strategy_msg(track, season))
+        else:
+            st.session_state.setdefault("fuel", 0.03)
+            st.session_state.setdefault("wear_mode", "corrected")
+            st.session_state.setdefault("show_race_start", True)
+            is_raw = st.session_state.wear_mode == "raw"
+            eff_fuel = 0.0 if is_raw else round(float(st.session_state.fuel), 2)
+            show_rs = bool(st.session_state.show_race_start)
+            wear = wear_curves(track, season, eff_fuel)
+            dry = ["Soft", "Medium", "Hard"]
 
-        # ---- tyre wear vs tyre life (focused year), with an adjustable fuel-burn assumption
-        with w_right:
-            st.markdown(f"**Tyre wear vs tyre life · {season}**", help=HELP["wear"])
-            if not has_focus:
-                st.info(no_strategy_msg(track, season))
-            else:
-                st.session_state.setdefault("fuel", 0.03)
-                st.slider("Fuel effect: lap time gained per lap as fuel burns", 0.0, 0.08, step=0.01, key="fuel",
-                          format="%.2f s/lap")
-                fuel = round(float(st.session_state.fuel), 2)
-                wear = wear_curves(track, season, fuel)
-                dry = ["Soft", "Medium", "Hard"]
-                fig = make_subplots(rows=1, cols=3, shared_yaxes=True, horizontal_spacing=0.04,
-                                    subplot_titles=[wear["titles"].get(c, f"{c} · too few laps") for c in dry])
-                vals, drv_vals = [0.0], []
-                for i, c in enumerate(dry, start=1):
-                    m = wear["curves"].get(c)
-                    op = 1 if hl in ("All", c) else 0.25
-                    fig.add_hline(y=0, line=dict(color=MUTED, dash="dash", width=1), row=1, col=i)
-                    if m is None or m.empty:     # keeps the panel (and the shared y axis) drawn
-                        fig.add_trace(go.Scatter(x=[1], y=[0], mode="markers", marker=dict(opacity=0),
-                                                 hoverinfo="skip", showlegend=False), row=1, col=i)
+            mode_desc = "raw stopwatch pace, no fuel correction" if is_raw else f"fuel-corrected at {eff_fuel:.2f} s/lap"
+            st.markdown(
+                f"<div style='font-size:1.1rem;font-weight:700;margin:0.1rem 0 0.15rem'>"
+                f"{wear_headline(wear['panels'], season, is_raw)}</div>"
+                f"<div style='color:{MUTED};font-size:0.86rem;line-height:1.4;margin-bottom:0.55rem'>"
+                f"Time lost against each tyre set's first 3 laps ({mode_desc}). "
+                f"<b>Coloured</b> = stints that began after a pit stop (tyre wear). "
+                f"<b>Grey</b> = stints from the race start, whose early laps mostly show the opening queue clearing."
+                f"</div>",
+                unsafe_allow_html=True,
+            )
+
+            c_chk, c_mode, c_fuel = st.columns([1.2, 1.3, 2.3], vertical_alignment="center")
+            with c_chk:
+                st.checkbox("Show race-start stints", key="show_race_start")
+            with c_mode:
+                st.segmented_control(
+                    "Wear mode",
+                    ["corrected", "raw"],
+                    format_func=lambda m: "Fuel-corrected" if m == "corrected" else "Raw",
+                    key="wear_mode",
+                    required=True,
+                    label_visibility="collapsed",
+                    width="stretch",
+                )
+            with c_fuel:
+                st.slider(
+                    "Fuel effect (lap time gained per lap)",
+                    0.0,
+                    0.08,
+                    step=0.01,
+                    key="fuel",
+                    format="%.2f s/lap",
+                    disabled=is_raw,
+                )
+
+            # Theme-adaptive compound header colours (Medium shifts slightly deeper on Light mode for contrast)
+            panel_lbl_color = {
+                "Soft": TYRE_COLORS["Soft"],
+                "Medium": "#f5c518" if _DARK else "#b58900",
+                "Hard": HARD_LINE,
+            }
+
+            # Per-panel summary header row aligned over the 3 compound panels
+            hcols = st.columns(3, gap="medium")
+            for col, c in zip(hcols, dry):
+                p = wear["panels"][c]
+                n_af = p["after_stop"]["n_stints"]
+                slope = p["slope"]
+                hdr_op = 1.0 if hl in ("All", c) else 0.35
+                stint_word = "stint" if n_af == 1 else "stints"
+                if slope is not None:
+                    rate_html = (
+                        f"<span style='font-size:1.45rem;font-weight:700;font-variant-numeric:tabular-nums'>"
+                        f"{slope:+.1f} s</span> "
+                        f"<span style='color:{MUTED};font-size:0.85rem'>/ 10 laps</span>"
+                    )
+                    sub_txt = f"after a stop · {n_af} {stint_word}"
+                elif n_af < MIN_WEAR_STINTS:
+                    rate_html = f"<span style='color:{MUTED};font-size:1.25rem;font-weight:600'>Too few stints</span>"
+                    sub_txt = (
+                        f"after a stop · {n_af} {stint_word} (need {MIN_WEAR_STINTS} to rate)"
+                        if n_af > 0
+                        else "after a stop · 0 stints"
+                    )
+                else:
+                    rate_html = f"<span style='color:{MUTED};font-size:1.25rem;font-weight:600'>Too few laps</span>"
+                    sub_txt = f"after a stop · {n_af} {stint_word} (too few overlapping laps)"
+                with col:
+                    st.markdown(
+                        f"<div style='opacity:{hdr_op:.2f};padding-left:0.2rem;margin-top:0.25rem'>"
+                        f"<div style='color:{panel_lbl_color[c]};font-size:0.9rem;font-weight:700;line-height:1.2'>{c}</div>"
+                        f"<div style='line-height:1.3;margin-top:0.05rem'>{rate_html}</div>"
+                        f"<div style='color:{MUTED};font-size:0.8rem;line-height:1.3'>{sub_txt}</div>"
+                        f"</div>",
+                        unsafe_allow_html=True,
+                    )
+
+            # Shared X and Y bounds across all 3 compound panels
+            x_vals, y_vals = [], [0.0]
+            for c in dry:
+                p = wear["panels"][c]
+                af_c, rs_c = p["after_stop"]["curve"], p["race_start"]["curve"]
+                if not af_c.empty:
+                    x_vals += [float(af_c.life.max())]
+                    y_vals += [float(af_c.med.min()), float(af_c.med.max())]
+                if show_rs and not rs_c.empty:
+                    x_vals += [float(rs_c.life.max())]
+                    y_vals += [float(rs_c.med.min()), float(rs_c.med.max())]
+                for d in drvs:
+                    dd = wear["drivers"].get((d, c))
+                    if dd is None:
                         continue
-                    vals += [m.q25.min(), m.q75.max()]
-                    line_c = HARD_LINE if c == "Hard" else TYRE_COLORS[c]
-                    fig.add_trace(go.Scatter(x=np.r_[m.life, m.life[::-1]], y=np.r_[m.q75, m.q25[::-1]],
-                                             mode="lines", fill="toself", fillcolor=hex_rgba(line_c, 0.2 * op), line=dict(width=0),
-                                             hoverinfo="skip", showlegend=False), row=1, col=i)
-                    fig.add_trace(go.Scatter(x=m.life, y=m.med, mode="lines", showlegend=False, opacity=op,
-                                             line=dict(color=line_c, width=2.5), customdata=m.n,
-                                             hovertemplate=f"<b>{c}</b> · tyre life %{{x}}<br>median %{{y:+.2f}}s · "
-                                                           "%{customdata} cars<extra></extra>"), row=1, col=i)
-                    for d in drvs:
-                        dd = wear["drivers"].get((d, c))
-                        if dd is None:
+                    sub_d = dd if show_rs else dd[dd.stint_type == "after_stop"]
+                    if not sub_d.empty:
+                        x_vals += [float(sub_d.life.max())]
+                        y_vals += [float(sub_d.delta.min()), float(sub_d.delta.max())]
+
+            raw_xmax = max(x_vals) if x_vals else 30.0
+            x_max = int(max(20, np.ceil(raw_xmax / 5.0) * 5))
+            lo_y, hi_y = min(y_vals), max(y_vals)
+            if hi_y - lo_y < 1.2:
+                mid = (lo_y + hi_y) / 2.0
+                lo_y, hi_y = mid - 0.6, mid + 0.6
+            pad = max(0.35, (hi_y - lo_y) * 0.16)
+            y_range = [lo_y - pad, hi_y + pad]
+
+            fig = make_subplots(rows=1, cols=3, shared_xaxes=True, shared_yaxes=True, horizontal_spacing=0.05)
+            for i, c in enumerate(dry, start=1):
+                p = wear["panels"][c]
+                af_c, rs_c = p["after_stop"]["curve"], p["race_start"]["curve"]
+                n_af, n_rs = p["after_stop"]["n_stints"], p["race_start"]["n_stints"]
+                is_rated = p["slope"] is not None
+                op = 1.0 if hl in ("All", c) else 0.25
+                line_c = HARD_LINE if c == "Hard" else TYRE_COLORS[c]
+
+                fig.add_hline(y=0, line=dict(color=MUTED, dash="dash", width=1), opacity=0.65, row=1, col=i)
+                has_any = False
+                label_pts = {}
+
+                # 1. Grey race-start curve (behind the coloured after-a-stop curve)
+                if show_rs:
+                    if not rs_c.empty:
+                        has_any = True
+                        fig.add_trace(
+                            go.Scatter(
+                                x=rs_c.life,
+                                y=rs_c.med,
+                                mode="lines",
+                                name="race start",
+                                showlegend=False,
+                                opacity=0.85 * op,
+                                line=dict(color=MUTED, width=1.8),
+                                customdata=rs_c.n,
+                                hovertemplate=(
+                                    f"<b>{c} · race start</b><br>"
+                                    "Tyre life %{x} · %{y:+.2f} s · %{customdata} cars<extra></extra>"
+                                ),
+                            ),
+                            row=1,
+                            col=i,
+                        )
+                        label_pts["race_start"] = (float(rs_c.life.iloc[-1]), float(rs_c.med.iloc[-1]))
+                    else:
+                        rs_note = "no race-start stints" if n_rs == 0 else f"<3 race-start cars ({n_rs})"
+                        fig.add_annotation(
+                            x=x_max * 0.5,
+                            y=y_range[0] + (y_range[1] - y_range[0]) * 0.08,
+                            text=rs_note,
+                            showarrow=False,
+                            font=dict(size=10.5, color=MUTED),
+                            opacity=0.85 * op,
+                            row=1,
+                            col=i,
+                        )
+
+                # 2. Coloured after-a-stop curve (real tyre wear)
+                if not af_c.empty:
+                    has_any = True
+                    fig.add_trace(
+                        go.Scatter(
+                            x=af_c.life,
+                            y=af_c.med,
+                            mode="lines",
+                            name="after a stop",
+                            showlegend=False,
+                            opacity=(1.0 if is_rated else 0.55) * op,
+                            line=dict(color=line_c, width=2.8 if is_rated else 1.8),
+                            customdata=af_c.n,
+                            hovertemplate=(
+                                f"<b>{c} · after a stop</b><br>"
+                                "Tyre life %{x} · %{y:+.2f} s · %{customdata} cars<extra></extra>"
+                            ),
+                        ),
+                        row=1,
+                        col=i,
+                    )
+                    label_pts["after_stop"] = (float(af_c.life.iloc[-1]), float(af_c.med.iloc[-1]))
+
+                # 3. Picked driver overlays (filled markers = after a stop, hollow = race start)
+                for d in drvs:
+                    dd = wear["drivers"].get((d, c))
+                    if dd is None:
+                        continue
+                    for _, one in dd.groupby("tset"):
+                        st_type = one.stint_type.iloc[0]
+                        if st_type == "race_start" and not show_rs:
                             continue
-                        for _, one in dd.groupby("tset"):
-                            drv_vals += [one.delta.min(), one.delta.max()]
-                            fig.add_trace(go.Scatter(x=one.life, y=one.delta, mode="lines+markers", showlegend=False,
-                                                     line=dict(color=drv_color[d], width=1.5), marker=dict(size=4),
-                                                     opacity=0.9 * op, customdata=one.lap,
-                                                     hovertemplate=f"<b>{names.get(d, d)}</b> · tyre life %{{x}} "
-                                                                   "(race lap %{customdata}): %{y:+.2f}s<extra></extra>"),
-                                          row=1, col=i)
-                # the axis fits the field's median and 25th–75th band (already robust to one wild lap: across all
-                # races they stay within about −6 s … +7 s) and every picked driver's line
-                lo_y, hi_y = min(vals + drv_vals), max(vals + drv_vals)
-                pad = max(0.15, (hi_y - lo_y) * 0.08)
-                fig.update_yaxes(range=[lo_y - pad, hi_y + pad])
-                fig.update_annotations(font_size=12)
-                fig.update_yaxes(title_text="Time lost vs first 3 laps (s)", ticksuffix="s", row=1, col=1)
-                fig.update_xaxes(title_text="Tyre life (laps on the set) →", row=1, col=2)
-                fig.update_layout(height=345, margin=dict(l=8, r=8, t=28, b=8), dragmode=False,
-                                  paper_bgcolor="rgba(0,0,0,0)", plot_bgcolor="rgba(0,0,0,0)")
-                st.plotly_chart(fig, key="tyre_wear", width="stretch", config={"displayModeBar": False})
-                st.caption(f"Time lost on each set of tyres as it ages, assuming the car gets {fuel:.2f} s/lap "
-                           "quicker as fuel burns.")
+                        has_any = True
+                        st_lbl = "after a stop" if st_type == "after_stop" else "race start"
+                        sym = "circle" if st_type == "after_stop" else "circle-open"
+                        fig.add_trace(
+                            go.Scatter(
+                                x=one.life,
+                                y=one.delta,
+                                mode="markers",
+                                showlegend=False,
+                                opacity=0.9 * op,
+                                marker=dict(size=5.5, color=drv_color[d], symbol=sym,
+                                            line=dict(width=1.5, color=drv_color[d])),
+                                customdata=one.lap,
+                                hovertemplate=(
+                                    f"<b>{names.get(d, d)}</b> ({st_lbl})<br>"
+                                    "Tyre life %{x} (race lap %{customdata}) · %{y:+.2f} s<extra></extra>"
+                                ),
+                            ),
+                            row=1,
+                            col=i,
+                        )
+
+                if not has_any:
+                    fig.add_trace(
+                        go.Scatter(x=[1], y=[0], mode="markers", marker=dict(opacity=0),
+                                   hoverinfo="skip", showlegend=False),
+                        row=1,
+                        col=i,
+                    )
+                    empty_txt = "no dry stints" if (n_af == 0 and n_rs == 0) else "too few stints"
+                    fig.add_annotation(
+                        x=x_max * 0.5,
+                        y=0.0,
+                        text=empty_txt,
+                        showarrow=False,
+                        yshift=14,
+                        font=dict(size=11, color=MUTED),
+                        opacity=0.8 * op,
+                        row=1,
+                        col=i,
+                    )
+
+                # 4. Direct inline line labels with overlap/edge guards
+                close_pair = (
+                    "after_stop" in label_pts
+                    and "race_start" in label_pts
+                    and abs(label_pts["after_stop"][0] - label_pts["race_start"][0]) < x_max * 0.28
+                    and abs(label_pts["after_stop"][1] - label_pts["race_start"][1]) < (y_range[1] - y_range[0]) * 0.18
+                )
+                for kind, (lx, ly) in label_pts.items():
+                    near_right = lx > x_max * 0.68
+                    if kind == "after_stop":
+                        txt = "after a stop" if is_rated else f"after a stop · {n_af}"
+                        col_txt = panel_lbl_color[c]
+                        lbl_op = (1.0 if is_rated else 0.78) * op
+                    else:
+                        txt = "race start"
+                        col_txt = MUTED
+                        lbl_op = 0.9 * op
+                    yshift = 12 if near_right else 0
+                    if close_pair:
+                        other_y = label_pts["race_start" if kind == "after_stop" else "after_stop"][1]
+                        yshift = 12 if ly >= other_y else -12
+                    fig.add_annotation(
+                        x=lx,
+                        y=ly,
+                        text=txt,
+                        showarrow=False,
+                        xanchor="right" if near_right else "left",
+                        xshift=-2 if near_right else 6,
+                        yshift=yshift,
+                        font=dict(size=10.5, color=col_txt),
+                        opacity=lbl_op,
+                        row=1,
+                        col=i,
+                    )
+
+            # Clean integer/half-second Y ticks formatted like -1s, 0, +1s, +2s
+            y_span = y_range[1] - y_range[0]
+            step = 0.5 if y_span <= 2.4 else (1.0 if y_span <= 6.5 else 2.0)
+            t_start = np.ceil(y_range[0] / step) * step
+            t_vals = np.arange(t_start, y_range[1] + 1e-9, step)
+            t_text = [
+                "0" if abs(v) < 1e-6 else (f"{v:+.1f}s" if step < 1.0 else f"{v:+.0f}s")
+                for v in t_vals
+            ]
+
+            grid_col = "rgba(255,255,255,0.08)" if _DARK else "rgba(0,0,0,0.08)"
+            fig.update_xaxes(
+                range=[0, x_max],
+                showgrid=False,
+                zeroline=False,
+                showspikes=True,
+                spikemode="across",
+                spikesnap="cursor",
+                spikethickness=1,
+                spikecolor=MUTED,
+                spikedash="solid",
+            )
+            fig.update_yaxes(
+                range=y_range,
+                tickmode="array",
+                tickvals=t_vals,
+                ticktext=t_text,
+                showgrid=True,
+                gridcolor=grid_col,
+                zeroline=False,
+            )
+            fig.update_xaxes(title_text="Tyre life (laps on this set) →", row=1, col=2)
+            fig.update_layout(
+                height=310,
+                margin=dict(l=8, r=12, t=10, b=8),
+                dragmode=False,
+                hovermode="x",
+                paper_bgcolor="rgba(0,0,0,0)",
+                plot_bgcolor="rgba(0,0,0,0)",
+            )
+            st.plotly_chart(fig, key="tyre_wear", width="stretch", config={"displayModeBar": False})
+            drv_note = " · Picked drivers: ● after a stop, ○ race start." if drvs else ""
+            st.caption(
+                f"X · tyre life (laps on this tyre set, 0–{x_max}) · Y · seconds lost vs set's first 3 laps "
+                f"· same scale in all panels ({mode_desc}).{drv_note}"
+            )
+
+        # ---- tyre composition over time (every season with strategy data at this track)
+        st.markdown(f"**Tyre composition over time** <span style='color:{MUTED};font-size:0.85rem'>"
+                    "· click a tyre to highlight</span>", unsafe_allow_html=True, help=HELP["composition"])
+        cl = strat_laps[strat_laps.is_clean]
+        comp = (cl.groupby(["season", "compound_rel"]).size().unstack(fill_value=0)
+                .reindex(columns=[c for c in TYRE_ORDER if c in set(cl.compound_rel)], fill_value=0))
+        yrs = list(range(int(comp.index.min()), int(comp.index.max()) + 1))
+        comp = comp.reindex(yrs, fill_value=0)              # seasons with no race stay as empty slots
+        comp_pct = comp.div(comp.sum(axis=1).replace(0, np.nan), axis=0) * 100
+        fig = go.Figure()
+        for c in comp_pct.columns:
+            fig.add_trace(go.Bar(x=[str(s) for s in yrs], y=comp_pct[c], name=c, marker_color=TYRE_COLORS[c],
+                                 marker_line=dict(color=TYRE_EDGE, width=0.6),
+                                 opacity=1 if hl in ("All", c) else 0.25,
+                                 customdata=np.stack([[c] * len(yrs), comp[c].to_numpy()], axis=1),
+                                 hovertemplate="%{x} · <b>%{customdata[0]}</b>: %{y:.0f}% "
+                                               "(%{customdata[1]} laps)<extra></extra>"))
+        for i, s in enumerate(yrs):
+            if comp.loc[s].sum() == 0:      # x is the category's position (a "2020" string would be read as 2020)
+                empty_lbl = "no<br>race" if race_laps(track, s).empty else "no tyre<br>data"
+                fig.add_annotation(x=i, y=8, text=empty_lbl, showarrow=False, font=dict(size=10, color=MUTED))
+        fig.update_layout(height=320, margin=dict(l=8, r=8, t=8, b=8), barmode="stack", dragmode=False,
+                          bargap=0.35, clickmode="event+select",
+                          legend=dict(orientation="h", yanchor="bottom", y=1.0, x=0),
+                          paper_bgcolor="rgba(0,0,0,0)", plot_bgcolor="rgba(0,0,0,0)",
+                          xaxis=dict(type="category", title_text="Season →", tickmode="array",
+                                     tickvals=[str(s) for s in yrs],
+                                     ticktext=[f"<b style='color:{F1_RED}'>{s}</b>" if s == season else str(s)
+                                               for s in yrs]),
+                          yaxis=dict(title_text="% of clean laps", ticksuffix="%", range=[0, 100]))
+        st.plotly_chart(fig, key=f"tyre_comp_{st.session_state.strat_nonce}", on_select=on_tyre_click,
+                        selection_mode="points", width="stretch", config={"displayModeBar": False})
 
 
 
