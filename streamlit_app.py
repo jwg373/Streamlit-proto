@@ -67,11 +67,10 @@ HELP = {
     "wear": "How much slower each lap on a set of tyres is than that set's first 3 laps (0 s), against the set's "
             "tyre life (laps it has run, including any before the race), per compound, for the focused year. "
             "Stints are split into two curves inside each panel: coloured = sets fitted after a pit stop (real tyre "
-            "wear; rated once at least 5 stints contribute) and grey = sets from the race start (whose early laps "
-            "mostly reflect opening traffic clearing). Uses green-flag laps only (no lap 1, pit in/out laps, or laps "
+            "wear; rated once at least 5 stints contribute) and grey = sets from the race start. Uses green-flag laps only (no lap 1, pit in/out laps, or laps "
             "under a safety car, VSC, yellow or red flag) within 107 % of the driver's own best lap of the race. "
-            "Switch between Fuel-corrected (adding back the fuel-burn gain, default 0.03 s/lap) and Raw stopwatch "
-            "times. Lines show the median where at least 3 cars reached that tyre life; picked drivers appear as "
+            "The fuel slider adds back the fuel-burn gain per lap (default 0.03 s/lap; set it to 0 for raw "
+            "stopwatch times). Lines show the median where at least 3 cars reached that tyre life; picked drivers appear as "
             "markers (filled = after a stop, hollow = race start).",
     "stints": "Each driver's stints in the focused year, in finishing order. A stint ends at every pit stop, "
               "including stops under a red flag (red diamond), even when the car went back out on the same tyres. Click a "
@@ -478,7 +477,7 @@ def hex_rgba(hex_color: str, alpha: float) -> str:
 
 # --------------------------------------------------------------------------- state
 DEFAULTS = {"track": "Monaco", "metric": "win", "grid": 1, "sector": 0, "drivers": [], "season": None,
-            "tyre": "All", "hl_tyre": "All", "fuel": 0.03, "wear_mode": "corrected", "show_race_start": True,
+            "tyre": "All", "hl_tyre": "All", "fuel": 0.03, "show_race_start": True,
             "top10_mode": "fastest", "view": "grid"}
 VIEWS = {"grid": "Grid Explorer", "segment": "Segment Explorer", "strategy": "Strategy Explorer"}
 for k, v in DEFAULTS.items():
@@ -487,7 +486,7 @@ st.session_state.setdefault("nonce", 0)          # bump to clear chart click sel
 st.session_state.setdefault("strat_nonce", 0)    # same, for the Strategy Explorer charts
 # Only the chosen view is drawn, and Streamlit forgets the value of a widget that isn't drawn in a run.
 # Saving these back each run keeps every view's settings while another view is showing.
-for _k in ("metric", "sector", "tyre", "hl_tyre", "fuel", "wear_mode", "show_race_start", "top10_mode"):
+for _k in ("metric", "sector", "tyre", "hl_tyre", "fuel", "show_race_start", "top10_mode"):
     st.session_state[_k] = st.session_state[_k]
 
 
@@ -1563,10 +1562,9 @@ if view == "strategy":
             st.info(no_strategy_msg(track, season))
         else:
             st.session_state.setdefault("fuel", 0.03)
-            st.session_state.setdefault("wear_mode", "corrected")
             st.session_state.setdefault("show_race_start", True)
-            is_raw = st.session_state.wear_mode == "raw"
-            eff_fuel = 0.0 if is_raw else round(float(st.session_state.fuel), 2)
+            eff_fuel = round(float(st.session_state.fuel), 2)
+            is_raw = eff_fuel == 0
             show_rs = bool(st.session_state.show_race_start)
             wear = wear_curves(track, season, eff_fuel)
             dry = ["Soft", "Medium", "Hard"]
@@ -1578,24 +1576,14 @@ if view == "strategy":
                 f"<div style='color:{MUTED};font-size:0.86rem;line-height:1.4;margin-bottom:0.55rem'>"
                 f"Time lost against each tyre set's first 3 laps ({mode_desc}). "
                 f"<b>Coloured</b> = stints that began after a pit stop (tyre wear). "
-                f"<b>Grey</b> = stints from the race start, whose early laps mostly show the opening queue clearing."
+                f"<b>Grey</b> = stints from the race start."
                 f"</div>",
                 unsafe_allow_html=True,
             )
 
-            c_chk, c_mode, c_fuel = st.columns([1.2, 1.3, 2.3], vertical_alignment="center")
+            c_chk, c_fuel = st.columns([1.2, 3.6], vertical_alignment="center")
             with c_chk:
                 st.checkbox("Show race-start stints", key="show_race_start")
-            with c_mode:
-                st.segmented_control(
-                    "Wear mode",
-                    ["corrected", "raw"],
-                    format_func=lambda m: "Fuel-corrected" if m == "corrected" else "Raw",
-                    key="wear_mode",
-                    required=True,
-                    label_visibility="collapsed",
-                    width="stretch",
-                )
             with c_fuel:
                 st.slider(
                     "Fuel effect (lap time gained per lap)",
@@ -1604,7 +1592,6 @@ if view == "strategy":
                     step=0.01,
                     key="fuel",
                     format="%.2f s/lap",
-                    disabled=is_raw,
                 )
 
             # Theme-adaptive compound header colours (Medium shifts slightly deeper on Light mode for contrast)
