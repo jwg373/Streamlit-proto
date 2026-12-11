@@ -652,8 +652,27 @@ if st.session_state.season not in lap_seasons:
     st.session_state.season = int(lap_seasons[0])
 season = st.session_state.season
 
-driver_opts = RACE_DRIVERS[(RACE_DRIVERS.track == track) & (RACE_DRIVERS.season == season)].sort_values(
-    ["team", "driver_name"])
+rd = RACE_DRIVERS[(RACE_DRIVERS.track == track) & (RACE_DRIVERS.season == season)][["driver", "driver_name", "team"]]
+gr = GRID[(GRID.track == track) & (GRID.season == season)]
+if not gr.empty:
+    gr = gr[gr.date == gr.date.min()][["driver", "driver_name", "team"]].copy()
+    team_map = dict(
+        gr.merge(rd, on="driver", suffixes=("_g", "_r"))[["team_g", "team_r"]]
+        .drop_duplicates()
+        .values
+    )
+    season_team = (
+        RACE_DRIVERS[RACE_DRIVERS.season == season]
+        .drop_duplicates("driver")
+        .set_index("driver")["team"]
+        .to_dict()
+    )
+    gr["team"] = [team_map.get(t, season_team.get(d, t)) for d, t in zip(gr.driver, gr.team)]
+driver_opts = (
+    pd.concat([rd, gr], ignore_index=True)
+    .drop_duplicates("driver", keep="first")
+    .sort_values(["team", "driver_name"])
+)
 labels = {r.driver: f"{r.driver_name} ({r.team})" for r in driver_opts.itertuples()}
 names = {r.driver: r.driver_name for r in driver_opts.itertuples()}
 # keep only drivers who raced in this season
@@ -1171,6 +1190,10 @@ if view == "segment":
                 yaxis=dict(autorange="reversed", title_text=""),
             )
             st.plotly_chart(fig_box, key="sector_spread_box", width="stretch", config={"displayModeBar": False})
+            missing_box = [names.get(d, d) for d in drvs if not any(d in sec_gaps[s].index for s in sec_gaps)]
+            if missing_box:
+                tyre_desc = "" if tyre == "All" else f" on {tyre} tyres"
+                st.caption(f"Not shown (no clean sector laps{tyre_desc} in {season}): {', '.join(missing_box)}.")
         else:
             st.info("Not enough sector data for spread comparison.")
 
@@ -1869,6 +1892,24 @@ if view == "strategy":
                 f"X · tyre life (laps on this tyre set, 0–{x_max}) · Y · seconds lost vs set's first 3 laps "
                 f"· same scale in all panels ({mode_desc}).{drv_note}"
             )
+            missing_wear = [
+                d for d in drvs
+                if not any(
+                    (dd := wear["drivers"].get((d, c))) is not None
+                    and not (dd if show_rs else dd[dd.stint_type == "after_stop"]).empty
+                    for c in dry
+                )
+            ]
+            if missing_wear:
+                miss_names = ", ".join(names.get(d, d) for d in missing_wear)
+                has_rs_only = not show_rs and any(
+                    (dd := wear["drivers"].get((d, c))) is not None and not dd.empty
+                    for d in missing_wear for c in dry
+                )
+                if has_rs_only:
+                    st.caption(f"No after-a-stop wear data for {miss_names} (enable 'Show race-start stints' to view race-start laps).")
+                else:
+                    st.caption(f"No tyre-wear data for {miss_names} in {season} (fewer than 5 usable dry green-flag laps on a tyre set, e.g. early retirement).")
 
         # ---- tyre composition over time (every season with strategy data at this track)
         st.markdown(f"**Tyre composition over time** <span style='color:{MUTED};font-size:0.85rem'>"
