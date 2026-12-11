@@ -1,7 +1,8 @@
 # 🏁 F1 Circuit Explorer
 
-Interactive dashboard for exploring every circuit on the **2026 F1 calendar** (23 tracks, from
-Albert Park to Yas Marina) across three tabbed views, plus an **F1 Primer** in English, Español,
+Interactive dashboard for exploring the **23 circuits on the 2026 F1 calendar** (from Albert Park
+to Yas Marina) with multi-season history (**2000–2026** grid results where held; **2018–2026** lap
+timing and tyre strategy) across three tabbed views, plus an **F1 Primer** in English, Español,
 and 中文:
 
 1. **Grid Explorer**: a map of the starting grid (P1–P22) for the selected track paired with a
